@@ -65,12 +65,13 @@
   </form>
   {% if metric_values %}
   <table class="table">
-    <thead><tr><th>Metric</th><th>Value</th><th>Table</th><th>Connection</th><th>Computed</th></tr></thead>
+    <thead><tr><th>Metric</th><th>Value</th><th>From</th><th>Table</th><th>Connection</th><th>Computed</th></tr></thead>
     <tbody>
       {% for f in metric_values %}
       <tr>
         <td>{{ f.metric_name }}</td>
         <td>{{ f.fact_text }}</td>
+        <td style="font-size:12px;">{{ f.origin }}</td>
         <td class="mono">{{ f.table_name or '\u2014' }}</td>
         <td style="font-size:12px;">{{ f.connection_name or '\u2014' }}</td>
         <td class="mono" style="font-size:11px;">{{ f.computed_at }}{% if f.stale %} <span class="badge" style="border-color:var(--bad);color:var(--bad);" title="Older than this workspace's freshness limit -- not used to answer questions until refreshed">stale</span>{% endif %}</td>

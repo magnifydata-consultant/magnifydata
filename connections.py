@@ -506,6 +506,10 @@ def engine_choices() -> List[Dict[str, Any]]:
                            for k, f in list(registry.FORMATS.items()) + list(registry.LOCATIONS.items())],
                 **_plain_card(True, any(f.status.state == registry.VERIFIED for f in kinds),
                               [f.name for f in kinds if f.status.state != registry.NOT_OFFERED])})
+    # (phase 12, C1): any web API that answers in JSON -- tested here against a stand-in API only
+    out.append({"id": "rest", "name": "Any web API (REST, JSON)", "family": "rest", "tier": 0, "offered": True,
+                "href": "/rest-connections/new", "levels": [],
+                **_plain_card(True, False, ["Read records page by page", "Confirm the columns", "Land them"])})
     return out
 
 

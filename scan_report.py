@@ -9,7 +9,7 @@ Rules: every number comes from the SAME evidence functions the documents use (do
 SAR-17 stored) -- the report and the documents can never disagree (point 5); a number that cannot be read is
 left out, never guessed; every name from a database is escaped; no model is called.
 
-    python scan_report.py --tenant-id tenant_demo --out exports/scan [--by mustafa] [--formats html,pdf,docx,md]
+    python scan_report.py --tenant-id tenant_demo --out exports/scan [--by your_name] [--formats html,pdf,docx,md]
                           [--no-generate]
 Exit: 0 written; 1 written, but some documents did not pass their checks (named); 2 nothing to report (no source
 connection with tables).

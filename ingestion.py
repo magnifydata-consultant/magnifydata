@@ -229,7 +229,7 @@ def reap_stale_runs(stale_after_minutes: int = 15) -> int:
 
 
 def _iter_source_chunks(src: source.SourceConnection, table_row: Dict[str, Any], chunk_size: Optional[int] = None,
-                        columns: Optional[List[str]] = None):
+                        columns: Optional[List[str]] = None, exact_decimals: bool = False):
     """
     Chunked replacement for the old _read_source_rows() (which loaded an
     ENTIRE table into memory as one DataFrame before writing a single row
@@ -265,15 +265,20 @@ def _iter_source_chunks(src: source.SourceConnection, table_row: Dict[str, Any],
         # Raw landing reads ONLY the chosen columns (a column left out is never read); and the
         # watermark is quoted the engine's way (it was PostgreSQL's double quotes for every engine -- MySQL refuses)
         select = ", ".join(source.quote_identifier(c, src.dialect) for c in columns) if columns else "*"
+        # a typed database target reads decimals EXACTLY (pandas' default turns Decimal into float
+        # as it reads -- an amount of 30 digits kept about 16). Local-file landing reads as before.
+        coerce = not exact_decimals
         with engine.connect().execution_options(stream_results=True) as conn:
             if watermark_col:
                 last_wm = _get_last_watermark(table_row["table_id"])
                 if last_wm is not None:
                     wm = source.quote_identifier(watermark_col, src.dialect)
                     query = text(f"SELECT {select} FROM {qualified} WHERE {wm} > :last_wm")
-                    yield from pd.read_sql(query, conn, params={"last_wm": last_wm}, chunksize=chunk_size)
+                    yield from pd.read_sql(query, conn, params={"last_wm": last_wm}, chunksize=chunk_size,
+                                           coerce_float=coerce)
                     return
-            yield from pd.read_sql(text(f"SELECT {select} FROM {qualified}"), conn, chunksize=chunk_size)
+            yield from pd.read_sql(text(f"SELECT {select} FROM {qualified}"), conn, chunksize=chunk_size,
+                                   coerce_float=coerce)
     finally:
         engine.dispose()
 
@@ -343,6 +348,8 @@ def _write_target(
     target_conn: Optional[Dict[str, Any]],
     connection: Dict[str, Any],
     heartbeat_run_id: Optional[str] = None,
+    encrypted: Optional[Iterable[str]] = None,
+    declared: Optional[Dict[str, str]] = None,
 ) -> int:
     """
     Write `chunks` (an iterable of DataFrames, not one big one -- see
@@ -604,6 +611,20 @@ def _sanitize_json_columns(chunk: pd.DataFrame) -> pd.DataFrame:
 pass  # (full-version code removed in the open edition)
 
 
+class LandingNotPossible(ValueError):
+    """a reason this code writes for a person -- stored and shown as it is."""
+    plain = True
+
+
+def _plain_error(sentence: str, exc: BaseException) -> str:
+    """what the run's record keeps -- our own plain reason as it is; anything else (a
+    driver's text, the SQL, table names) goes to the server log under a reference, the record gets `sentence`."""
+    if getattr(exc, "plain", False):
+        return str(exc)
+    import public_errors
+    return public_errors.public_message(sentence, exc)
+
+
 def ingest_table(
     connection: Dict[str, Any],
     table_row: Dict[str, Any],
@@ -658,10 +679,18 @@ def ingest_table(
         pass  # (full-version code removed in the open edition)
         raw_skipped: Dict[str, int] = {}
         loaded_at = datetime.now(timezone.utc)
+        exact = {"decimals": False}   # set below, before the first chunk is read
 
         def _tracked_chunks():
+            reader = _iter_source_chunks(src, table_row, columns=raw_cols, exact_decimals=exact["decimals"])
+            try:
+                yield from _counted(reader)
+            finally:
+                reader.close()            # releases the source cursor at once
+
+        def _counted(reader):
             nonlocal rows_fetched, max_watermark_val
-            for chunk in _iter_source_chunks(src, table_row, columns=raw_cols):
+            for chunk in reader:
                 rows_fetched += len(chunk)
                 if watermark_col and watermark_col in chunk.columns and len(chunk) > 0:
                     chunk_max = chunk[watermark_col].max()
@@ -673,12 +702,23 @@ def ingest_table(
         target_conn = _resolve_target_connection(table_row, connection)
         if target_conn is not None and not editions.enabled("landing_targets"):
             # never written somewhere else silently -- the open edition lands on this machine only
-            raise ValueError(
+            raise LandingNotPossible(
                 f"Not landed: '{table_name}' is set to land into the target connection "
                 f"'{target_conn.get('connection_id')}'. Landing into a target database is part of the full version; "
                 f"this edition lands to files on this machine. Clear the table's (or the workspace's) target "
                 f"connection to land it here.")
-        row_count = _write_target(_tracked_chunks(), table_row, target_conn, connection, heartbeat_run_id=run_id)
+        declared_types = None
+        pass  # (full-version code removed in the open edition)
+        protected = None
+        pass  # (full-version code removed in the open edition)
+        # the reader is closed whatever happens -- a write that stops part-way (a refusal, a target
+        # error) otherwise left the source's server-side cursor open, holding its locks until garbage collection
+        chunks = _tracked_chunks()
+        try:
+            row_count = _write_target(chunks, table_row, target_conn, connection, heartbeat_run_id=run_id,
+                                      encrypted=list(raw_policy or ()), declared=declared_types)
+        finally:
+            chunks.close()
         snapshot = None
         pass  # (full-version code removed in the open edition)
 
@@ -720,7 +760,7 @@ def ingest_table(
             table_name,
             mode=mode,
             status="failed",
-            error=str(exc),
+            error=_plain_error("The table could not be landed.", exc),
             target_table=table_row.get("target_table_name"),
             start_time=table_start,
         )
@@ -926,7 +966,7 @@ def run_ingestion(
         results: List[Dict[str, Any]] = [ingest_table(connection, table_row, src, run_id) for table_row in rows]
     except Exception as exc:
         logger.exception("Ingestion run_id=%s crashed before completing", run_id)
-        _finish_run(run_id, "failed", error=str(exc))
+        _finish_run(run_id, "failed", error=_plain_error("The run could not be completed.", exc))
         raise
 
     statuses = {r["status"] for r in results}

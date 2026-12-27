@@ -150,22 +150,29 @@ PostgreSQL and MySQL are the database connections identified as verified against
 
 ### Prerequisites
 
-- Windows with Docker Desktop installed.
-- Docker Desktop must be running before you start installation.
-- The MagnifyData Open Source project files.
+- Docker: Docker Desktop on Windows or macOS, or Docker Engine with the Compose plugin on Linux. It must be running.
+- Git, or the ZIP file from GitHub (**Code → Download ZIP**).
 
-### Step 1 – Open PowerShell
+### Step 1 – Get the code
 
-Open PowerShell and navigate to the MagnifyData project directory:
-
-```powershell
-cd E:\magnifydata-opensource
+```bash
+git clone https://github.com/magnifydata-consultant/magnifydata.git
+cd magnifydata
 ```
 
 ### Step 2 – Run installation
 
+On Windows (PowerShell):
+
 ```powershell
 .\open_setup.ps1
+```
+
+On macOS or Linux:
+
+```bash
+chmod +x open_setup.sh
+./open_setup.sh
 ```
 
 The setup script automatically:
@@ -190,13 +197,11 @@ Open your browser and go to:
 
 **http://localhost:5001**
 
-### Manual installation (alternative)
+### Running the steps yourself
 
-If you do not want to use the setup script, run these commands from the project directory:
+The setup script writes `.env.open` the first time. Once that file exists, these commands do the rest of the setup. Run them from the project directory:
 
 ```powershell
-cd E:\magnifydata-opensource
-
 docker compose --env-file .env.open up -d --build
 
 docker compose --env-file .env.open exec app python apply_schema.py
@@ -265,6 +270,7 @@ MagnifyData Open Source is a self-hosted application with one workspace and one 
 
 - One local workspace and single-user operation
 - Database discovery and catalog for verified sources
+- Web APIs (REST, JSON) as a source
 - Data profiling
 - Relationship discovery and review
 - Manual data-quality checks
@@ -287,10 +293,10 @@ MagnifyData Open Source is a self-hosted application with one workspace and one 
 - Full transformation pipelines and governed data layers
 - Scheduling and automated alerts
 - Remote file locations such as SFTP, S3, Azure, or GCS
-- Cloud and SaaS source integrations
+- Cloud data platforms and ready-made SaaS connectors
 - Merge and master-data-management workflows
 - Reference packs and RAID log
-- Document RAG and multi-turn conversational memory
+- Document RAG
 - Automated answer-quality evaluation
 
 This release is not a shared multi-user service. Do not expose the default local deployment as a public internet-facing application.
@@ -302,7 +308,7 @@ To set clear expectations before use:
 - **Profiling:** Profiling runs are initiated manually. Profile results are stored in MagnifyData; the metadata repository is not a replacement data warehouse.
 - **Relationships:** Inferred relationships are suggestions and should be reviewed before being used as business facts.
 - **Data quality:** Supported checks are run manually. Scheduling and alerting are not included.
-- **Ask MagnifyData:** Fact-based answers do not provide arbitrary row-level listings or filters. Unsupported joins and cross-table fact questions may be declined. It does not automatically follow a relationship to another table to find missing concepts. Facts and profile information depend on the relevant profiling or extraction work being run again. Multi-turn conversational memory and document RAG are not included.
+- **Ask MagnifyData:** Fact-based answers do not provide arbitrary row-level listings or filters. By default, Ask answers from verified facts and does not write SQL against your data. If you allow live SQL for the workspace, Ask can join related tables, and declines a question when a join would count a total more than once. Facts and profile information depend on the relevant profiling or extraction work being run again. Ask remembers your last five questions for follow-ups; document RAG is not included.
 - **Data Explorer:** The documented query behavior is read-only, one `SELECT` against one table at a time. Multi-table joins are not supported. Results are not masked, so real values may be displayed. Use appropriate source database permissions and data-handling controls. Explorer may be disabled by default or configured for local landed files.
 - **Documentation:** Generated documents are limited by the evidence available in the workspace. Missing information should be identified as missing or requiring confirmation, not presented as fact.
 - **Connectors and models:** Availability depends on the exact release and configuration. A connector appearing in code or a selection list does not by itself mean it has been verified.

@@ -83,7 +83,7 @@ def _not_fully_succeeded(result: Dict[str, Any]) -> List[str]:
 def _run_sources(tenant_id: str, trigger_type: str, phases: Dict[str, bool]) -> List[Dict[str, Any]]:
     connections = database.fetch_all(
         "SELECT connection_id FROM connection_metadata WHERE tenant_id = :tid AND connection_role = 'SOURCE' AND active_flag = TRUE "
-        "AND COALESCE(type, '') NOT IN ('files', 'odata')",  # files are reached through their landed connection
+        "AND COALESCE(type, '') NOT IN ('files', 'odata', 'rest')",  # files are reached through their landed connection
         {"tid": tenant_id},
     )
     results = []

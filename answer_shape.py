@@ -49,6 +49,28 @@ def order_by_measure(sql_ast: exp.Select) -> Tuple[exp.Select, bool]:
     return sql_ast, False
 
 
+def show_ranked_measure(sql_ast: exp.Expression) -> exp.Expression:
+    """a grouped query ordered by a total it does not show ("ORDER BY COUNT(*) DESC" with
+    only the names selected) gets that total as a column -- a ranking without its numbers cannot be checked. The
+    total is the query's own expression, re-used (no new column is read). Anything else is returned unchanged."""
+    if not isinstance(sql_ast, exp.Select) or not sql_ast.args.get("group") or not sql_ast.args.get("order"):
+        return sql_ast
+    shown = {(e.this if isinstance(e, exp.Alias) else e).sql() for e in sql_ast.expressions}
+    names = {(e.alias_or_name or "").lower() for e in sql_ast.expressions}
+    for o in sql_ast.args["order"].expressions:
+        key = o.this if isinstance(o, exp.Ordered) else o
+        if not isinstance(key, exp.AggFunc) or key.sql() in shown:
+            continue
+        cols = [c.name for c in key.find_all(exp.Column)]
+        alias = re.sub(r"[^a-z0-9_]+", "_", (key.key + ("_" + cols[0] if cols else "")).lower()).strip("_")
+        while alias in names:
+            alias += "_"
+        sql_ast.select(exp.alias_(key.copy(), alias), copy=False)
+        shown.add(key.sql())
+        names.add(alias)
+    return sql_ast
+
+
 def _num(v: Any) -> Optional[float]:
     if isinstance(v, bool) or v is None:
         return None

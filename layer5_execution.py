@@ -65,6 +65,7 @@ from sqlglot import exp
 
 import chat_llm
 import database
+import editions
 import answer_shape
 import explorer_validators
 import layer3_retrieval
@@ -151,6 +152,35 @@ def generate_sql(tenant_id: str, assembled: Dict[str, Any]) -> Dict[str, Any]:
     return {"sql": sql_text, "tokens": result["tokens"], "cost": result["cost"], "model": result["model"]}
 
 
+def _drop_stray_tail(sql_text: str) -> str:
+    """the model sometimes ends a query with ONE stray word ("final", a token in another
+    script) and the whole query is refused. That word is dropped only when the query does not read with it, does read
+    without it, and the word is not SQL (a keyword is never dropped -- dropping one would change what the query means).
+    Everything else is returned exactly as written; the checks that follow are unchanged."""
+    import re
+    import sqlglot
+    from sqlglot.tokens import TokenType
+    m = re.match(r"^(.*\S)\s+(\S+)\s*$", sql_text or "", re.S)
+    if not m or not re.fullmatch(r"[^\s(),;'\"`=<>*+\-/.%|]+", m.group(2)):   # a word: no SQL punctuation
+        return sql_text
+
+    def reads(s: str) -> bool:
+        try:
+            return len([x for x in sqlglot.parse(s, read="duckdb") if x is not None]) == 1
+        except Exception:  # noqa: BLE001
+            return False
+    if reads(sql_text) or not reads(m.group(1)):
+        return sql_text
+    try:
+        tokens = sqlglot.Tokenizer().tokenize(m.group(2))
+    except Exception:  # noqa: BLE001 -- not even one token: not SQL either
+        tokens = []
+    if len(tokens) == 1 and tokens[0].token_type != TokenType.VAR:
+        return sql_text                                # a keyword
+    logger.info("Layer 5 #678: one stray word after the query dropped")
+    return m.group(1)
+
+
 # ---------------------------------------------------------------------------
 # Safety checks beyond explorer_validators' own (column-level)
 # ---------------------------------------------------------------------------
@@ -195,6 +225,10 @@ def _repair(tenant_id: str, assembled: Dict[str, Any], gen: Dict[str, Any], exc:
 def _plain_reason(exc: Exception) -> str:
     """the KIND of problem in plain words -- never the validator's text, SQL or column names."""
     m = str(exc).lower()
+    if "could not parse" in m:         # the parser quotes the SQL, which may contain JOIN
+        return "it was not one read-only query"
+    if "more than once" in m:          # before "join" -- the text names the join it repeats rows on
+        return "its totals would count some rows more than once"
     if "not offered" in m:
         return "it used a column Ask may not use here (not approved for the AI, or classified)"
     if "restricted for role" in m:
@@ -415,7 +449,10 @@ def execute_validated_sql(table_id: str, tenant_id: str, sql_text: str, max_rows
     exactly -- not a new pattern invented for this module.
     """
     resolved = resolve_execution_connection(table_id, tenant_id)
-    if not resolved["used_landed_copy"]:
+    # a table that lives on the connection it runs on (a Reporting table on the target) is named
+    # with its schema too, also when the workspace requires the landed copy
+    if not resolved["used_landed_copy"] or \
+            resolved["connection_row"].get("connection_id") == resolved["table_row"].get("connection_id"):
         # a landed copy is a different physical database with its own naming, so
         # only a LIVE source query is qualified against the table's recorded source schema.
         # a joining query names several tables -- each is qualified with its own schema
@@ -495,7 +532,9 @@ def run(tenant_id: str, connection_id: Optional[str], question: str, role: str =
     data they may see (classified_access). Without a person, nothing classified is ever cleared."""
     import classified_access
     with classified_access.asking(tenant_id, person):
-        return _run(tenant_id, connection_id, question, role)
+        result = _run(tenant_id, connection_id, question, role)
+    pass  # (full-version code removed in the open edition)
+    return result
 
 
 def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str = "analyst") -> Dict[str, Any]:
@@ -631,6 +670,7 @@ def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str 
 
     first = None                     # the first query, when it was refused and repaired once
     for attempt in (1, 2):
+        gen["sql"] = _drop_stray_tail(gen["sql"])
         # the SQL-generation LLM has an explicit way to say "nothing here answers this"
         if gen["sql"].strip().rstrip(".;").upper() == "NO_CONFIDENT_COLUMN":
             total_ms = int((time.time() - start) * 1000)
@@ -648,6 +688,7 @@ def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str 
             check_column_safety(sql_ast, table_id, known_columns, role, tenant_id)
             # largest first when the query groups and sets no order; read more than is shown
             sql_ast, ordered_by_us = answer_shape.order_by_measure(sql_ast)
+            sql_ast = answer_shape.show_ranked_measure(sql_ast)
             sql_ast = explorer_validators.ensure_limit(sql_ast, answer_shape.FETCH_ROWS + 1)
             bounded_sql = sql_ast.sql(dialect=_to_sqlglot_dialect(table_ctx.get("dialect")) or "postgres")
         except (explorer_validators.SqlValidationError, Layer5Error) as exc:
@@ -694,6 +735,11 @@ def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str 
                                          for c in _referenced_columns(sql_ast)])
     if classified:
         classified_access.record(tenant_id, question, classified)
+    import ask_labels   # a code shows the name it stands for
+    exec_result["rows"], masked_rows, label_note = ask_labels.apply(
+        tenant_id, role, sql_ast, exec_result["columns"], exec_result["rows"], masked_rows,
+        {table_ctx.get("table_name") or "": table_id}, _to_sqlglot_dialect(table_ctx.get("dialect")) or "postgres",
+        lambda tid, s: execute_validated_sql(tid, tenant_id, s, max_rows=answer_shape.FETCH_ROWS + 1))
 
     # real naming-clarity bug found on the first live
     # run -- this used to be a single "execution_time_ms" that was
@@ -717,6 +763,7 @@ def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str 
         "answer_note": sentence["reason"], "answer_cost_usd": sentence["cost"],
         "status": "success", "mode": "single_table", "generated_sql": gen["sql"], "executed_sql": bounded_sql,
         "classified_note": classified_access.note(classified),
+        "label_note": label_note,
         "columns": exec_result["columns"], **shaped,   # rows, counts, note, summary, what was hidden
         **_repair_fields(first),
         "generation_cost_usd": gen["cost"], "generation_tokens": gen["tokens"],
@@ -729,6 +776,7 @@ def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str 
         # what was searched, as provenance AFTER the fact, instead of
         # being asked to already know it before asking.
         "table_name": table_ctx.get("table_name"), "connection_name": table_ctx.get("connection_name"),
+        "table_ids": [table_id],   # which tables answered (where the answer came from)
     }
 
 
@@ -739,14 +787,18 @@ _JOIN_RULES = (
     " This question spans several tables: join them ONLY on the join paths listed, written as "
     "JOIN ... ON a.x = b.y (no comma joins, no CROSS/NATURAL/USING, nothing else inside ON -- filters go in WHERE). "
     "Give every table an alias and name every column with its alias (e.g. e.patient). A table marked as joining the "
-    "others is there only for its join columns. "
+    "others connects them; use its other columns only when the question asks for them. "
     # (A2): reports need more than one SELECT -- allowed, every rule applies inside
     "For a report you may use WITH parts, subqueries and UNION (inside WITH or a subquery; the query itself is one "
     "SELECT): give each WITH part and subquery a name that is not a table's name, and name every column with its "
     "table's alias or that name (e.g. t.total). Patterns: percent of total = a part's figure divided by the total from "
     "another WITH part; top N per group = ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...) in a WITH part, then "
     "filter on it; period over period = one WITH part per period joined on the grouping column; a rate = two counts "
-    "divided, with NULLIF(..., 0) below the line. Never SELECT *."
+    "divided, with NULLIF(..., 0) below the line. Never SELECT *. "
+    # (M3): never a total a join multiplies
+    "A join toward the side with many rows repeats rows: never SUM / AVG / COUNT a table's column across a join that "
+    "repeats that table's rows (two tables that each have many rows per patient, per payer ...). Sum each measure in "
+    "its own WITH part grouped by the column it is joined on, then join those results."
 )
 
 
@@ -838,6 +890,7 @@ def _run_multi_table(tenant_id: str, question: str, assembled: Dict[str, Any], r
     import classified_access
     first = None                     # the first query, when it was refused and repaired once
     for attempt in (1, 2):
+        gen["sql"] = _drop_stray_tail(gen["sql"])
         if gen["sql"].strip().rstrip(".;").upper() == "NO_CONFIDENT_COLUMN":
             out = blocked("No column in these tables was a confident match for this question; declined rather than "
                           "guessing.", gen["sql"], gen["model"])
@@ -845,7 +898,10 @@ def _run_multi_table(tenant_id: str, question: str, assembled: Dict[str, Any], r
         try:
             read_pairs = []                                               # what the query read
             sql_ast, aliases, used = explorer_validators.validate_join_sql(gen["sql"], list(names.values()), allowed)
+            import ask_grain   # (M3): no total a join would multiply (fan / chasm trap)
+            ask_grain.check(sql_ast, aliases, [(*pair, j.get("cardinality")) for pair, j in zip(allowed, joins)])
             sql_ast, ordered_by_us = answer_shape.order_by_measure(sql_ast)
+            sql_ast = answer_shape.show_ranked_measure(sql_ast)
             sql_ast = explorer_validators.ensure_limit(sql_ast, answer_shape.FETCH_ROWS + 1)
             for col in sql_ast.find_all(exp.Column):
                 if not col.table:
@@ -906,6 +962,13 @@ def _run_multi_table(tenant_id: str, question: str, assembled: Dict[str, Any], r
                   "Joined on relationships MagnifyData suggested that no one has confirmed yet: " + "; ".join(suggested_used) + ".")
                  if suggested_used else None)
 
+    # (J6): how the answer was joined -- each relationship the query used, once, in the joins' order
+    how = [f"{names[j['source_table_id']]} to {names[j['target_table_id']]} on {names[j['source_table_id']]}."
+           f"{j['source_column']} = {names[j['target_table_id']]}.{j['target_column']}"
+           for j in joins if frozenset(((names[j["source_table_id"]].lower(), j["source_column"].lower()),
+                                        (names[j["target_table_id"]].lower(), j["target_column"].lower()))) in used]
+    how_joined = ("Joined " + "; ".join(how) + ".") if how else None
+
     rows = exec_result["rows"]
     for tid in ids:   # every joined table's masking, in turn -- a name restricted in any of them is masked
         rows = security.mask_rows(rows, tid, role, tenant_id=tenant_id,
@@ -913,6 +976,11 @@ def _run_multi_table(tenant_id: str, question: str, assembled: Dict[str, Any], r
     classified = classified_access.used(read_pairs)
     if classified:
         classified_access.record(tenant_id, question, classified)
+    import ask_labels   # a code shows the name it stands for
+    exec_result["rows"], rows, label_note = ask_labels.apply(
+        tenant_id, role, sql_ast, exec_result["columns"], exec_result["rows"], rows, {n: t for t, n in names.items()},
+        _to_sqlglot_dialect(tables[ids[0]].get("dialect")) or "postgres",
+        lambda tid, s: execute_validated_sql(tid, tenant_id, s, max_rows=answer_shape.FETCH_ROWS + 1))
     shaped = answer_shape.shape(exec_result["columns"], exec_result["rows"], rows, sql_ast, ordered_by_us)
     # name the tables the query READ -- not every table retrieval offered it
     used_tables = [n for n in (names[t] for t in ids) if n.lower() in answer_shape.tables_in(sql_ast)]
@@ -929,7 +997,10 @@ def _run_multi_table(tenant_id: str, question: str, assembled: Dict[str, Any], r
         "generation_tokens": gen["tokens"], "db_execution_time_ms": exec_result["execution_time_ms"],
         "total_time_ms": total_ms, "used_landed_copy": exec_result["used_landed_copy"],
         "table_name": label, "connection_name": tables[ids[0]].get("connection_name"),
+        "table_ids": list(ids),    # which tables answered (where the answer came from)
         "join_note": join_note,
+        "how_joined": how_joined,   # (J6)
+        "label_note": label_note,
         # the tables that only connected the others (a bridge), named so the path can be checked
         "bridge_note": ("Also joined through " + ", ".join(names[b] for b in assembled.get("bridges") or [] if b in names)
                         + " to connect these tables.") if [b for b in assembled.get("bridges") or [] if b in names]

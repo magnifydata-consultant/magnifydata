@@ -33,23 +33,23 @@ Before starting, install:
 -   Docker Desktop on Windows, or Docker Engine with the Docker Compose
     plugin on Linux.
 -   A terminal: PowerShell on Windows, or a shell on Linux/macOS.
--   The MagnifyData Open Source release archive.
+-   Git, or the MagnifyData ZIP file from GitHub.
 
-For local AI models, allow additional memory and disk space. The
-implementation guide recommends allocating 8 GB or more of memory to
-Docker if you plan to run a local model. Actual requirements depend on
+For local AI models, allow additional memory and disk space. We
+recommend allocating 8 GB or more of memory to Docker if you plan to run a local model. Actual requirements depend on
 the model selected.
 
 ## 3. Prepare the installation folder
 
-1.  Download the Open Source release archive.
-2.  Extract it into its own folder. For example:
+Clone the repository and open its folder:
 
-``` powershell
-E:\magnifydata-opensource
+``` bash
+git clone https://github.com/magnifydata-consultant/magnifydata.git
+cd magnifydata
 ```
 
-3.  Open a terminal in that folder.
+Without Git, download the ZIP file from GitHub (**Code → Download
+ZIP**), extract it into its own folder and open a terminal there.
 
 Keep the Open Source edition in a separate folder from any full
 MagnifyData installation.
@@ -193,10 +193,12 @@ When installing a newer release:
 1.  Stop or otherwise safely prepare the existing deployment for the
     update.
 2.  Back up `.env.open`, the PostgreSQL database and `byod_data`.
-3.  Extract the new release files into the existing installation folder.
+3.  Get the new version: `git pull` in the installation folder. Without
+    Git, extract the new ZIP file into a new folder and copy `.env.open`
+    and `byod_data` into it, so files removed from the project do not stay
+    behind.
 4.  Keep the existing `.env.open`.
-5.  Review and apply any release-specific instructions, including any
-    `DELETED_FILES.txt` supplied with the release.
+5.  Review and apply any release-specific instructions.
 6.  Rebuild and start the services.
 7.  Apply the schema update.
 

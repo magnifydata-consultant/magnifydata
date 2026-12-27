@@ -436,6 +436,7 @@ def compile_table_context(table_id: str) -> Dict[str, Any]:
         for col in columns:
             _compile_column_context(table_id, tenant_id, col["column_name"], semantic_columns.get(col["column_name"], {}),
                                     glossary_by_column.get(col["column_name"], []))
+        _drop_gone_columns(table_id, columns)
         logger.info("compile_table_context(%s): table source_hash unchanged, table row skipped; columns recompiled", table_id)
         return {"compiled": False, "context_id": existing["context_id"]}
 
@@ -461,9 +462,21 @@ def compile_table_context(table_id: str) -> Dict[str, Any]:
     for col in columns:
         _compile_column_context(table_id, tenant_id, col["column_name"], semantic_columns.get(col["column_name"], {}),
                                 glossary_by_column.get(col["column_name"], []))
+    _drop_gone_columns(table_id, columns)
 
     logger.info("compile_table_context(%s): compiled, trust_score=%.3f, ai_eligible=%s", table_id, trust_score, table_ai_eligible)
     return {"compiled": True, "context_id": context_id}
+
+
+def _drop_gone_columns(table_id: str, columns: List[Dict[str, Any]]) -> None:
+    """a column no longer in the table leaves Ask's list -- before, a Reporting table
+    rebuilt with fewer columns kept the old ones there (Synthea's dim_patient: gender, race, county, birthdate)."""
+    if not columns:
+        return      # no columns read at all: never empty Ask's list on a failed read
+    n = database.execute("DELETE FROM governed_context_column WHERE table_id = :t AND NOT (column_name = ANY(:c))",
+                         {"t": table_id, "c": [c["column_name"] for c in columns]})
+    if n:
+        logger.info("compile_table_context(%s): %s column(s) no longer in the table dropped from Ask's list", table_id, n)
 
 
 def _table_glossary_text(table_level_terms: List[Dict[str, Any]], column_level_terms: List[Dict[str, Any]]) -> str:

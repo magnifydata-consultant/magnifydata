@@ -468,7 +468,7 @@ def list_active_connections(tenant_id: str, role: Optional[str] = None) -> List[
             "SELECT * FROM connection_metadata WHERE tenant_id = :tid AND connection_role = :role AND active_flag = TRUE "
             # a FILE connection is not a SQL source -- its data is reached through its linked
             # landed connection (an ordinary PostgreSQL SOURCE), so the sweeps skip it
-            "AND COALESCE(type, '') NOT IN ('files', 'odata') "
+            "AND COALESCE(type, '') NOT IN ('files', 'odata', 'rest') "
             "ORDER BY connection_name",
             {"tid": tenant_id, "role": role},
         )

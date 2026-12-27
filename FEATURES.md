@@ -43,6 +43,7 @@ Included capabilities:
 - Build a searchable catalog of discovered data assets.
 - View technical details and available business descriptions.
 - Identify schema changes through the available metadata.
+- Connect a web API (REST, JSON) and read its records like any other source.
 
 PostgreSQL and MySQL are the database connections identified as verified against real servers in the project documentation. Do not assume that other database types are production-ready unless the exact release explicitly marks them as supported.
 
@@ -116,10 +117,9 @@ The Open Source edition does not provide unrestricted natural-language querying 
 Documented limitations include:
 
 - Fact-based answers do not provide arbitrary row-level listings or filters.
-- Questions that require unsupported joins or cross-table fact answers may be declined.
-- It does not automatically follow a relationship to another table to find a missing concept.
+- By default, answers come from verified facts and Ask writes no SQL against your data. If you allow live SQL for the workspace, Ask can join related tables. It declines a question when a join would count a total more than once.
 - Profile and analytical facts are refreshed when the relevant profiling or extraction work is run again; they are not generally refreshed on demand.
-- Multi-turn conversational memory is not included.
+- Ask remembers your last five questions for follow-ups, until you start a new chat. It does not keep the answers' values.
 - Document RAG and automated answer-quality evaluation are not included.
 
 When MagnifyData cannot answer a question from the available supported evidence, it may decline rather than invent an answer. Treat that refusal as a signal that the required business context or fact may not yet exist.
@@ -219,11 +219,11 @@ The following capabilities are not available in the current Open Source release:
 | Full transformation and data-layer workflows | Not included |
 | Scheduling and automated alerts | Not included |
 | Remote file locations such as SFTP, S3, Azure, or GCS | Not included |
-| Cloud and SaaS source integrations | Not included |
+| Cloud data platforms and ready-made SaaS connectors | Not included |
 | Merge and master-data-management workflows | Not included |
 | Reference packs | Not included |
 | RAID log | Not included |
-| Document RAG and multi-turn conversational memory | Not included |
+| Document RAG | Not included |
 
 The Open Source edition is designed for one local user and one workspace. It should not be exposed as a shared, multi-user service.
 

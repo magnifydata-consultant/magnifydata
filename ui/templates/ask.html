@@ -3,8 +3,12 @@
 <div class="top">
   <div>
     <h1>Ask MagnifyData</h1>
-    <div class="sub">Ask in your own words. MagnifyData finds the right tables across every active connection, answers from checked facts where it can, and tells you which table answered.</div>
+    <div class="sub">Ask in your own words. MagnifyData finds the right tables across every active connection, answers from checked facts where it can, and tells you which table answered. A follow-up ("and only last year?") builds on your last 5 questions.</div>
   </div>
+  {#-: start over -- your remembered questions are deleted#}
+  <form method="post" action="/ask/new">
+    <button type="submit" class="pill-btn" title="Forget the earlier questions of this conversation">New chat</button>
+  </form>
 </div>
 
 {% if not llm_enabled %}
@@ -21,6 +25,14 @@
         I'll search every connected database myself and tell you which table actually answered.
       </div>
     </div>
+    {#- (C2 a): the earlier turns of this conversation -- the answers' values are not kept#}
+    {% for t in turns %}
+    <div class="chat-row user"><div class="chat-bubble user">{{ t.question }}</div></div>
+    <div class="chat-row assistant"><div class="chat-bubble assistant earlier">
+      {%- if t.understood_as %}<div class="chat-caption">Understood as: {{ t.understood_as }}</div>{% endif -%}
+      <div>{{ t.outcome }}</div>
+    </div></div>
+    {% endfor %}
   </div>
 
   <form id="chat-form" style="display:flex;gap:10px;align-items:flex-end;padding:16px 20px;border-top:1px solid var(--border-soft);background:var(--surface);">
@@ -233,6 +245,15 @@ var AskAnswer = (function(){
   }
 
   function renderResult(result){
+    {#-: how a follow-up was understood (or that it was answered on its own) -- above the answer#}
+    const r = renderAnswer(result);
+    let head = '';
+    if (result.understood_as) head += '<div class="chat-caption">Understood as: ' + esc(result.understood_as) + '</div>';
+    if (result.conversation_note) head += '<div class="chat-caption">' + esc(result.conversation_note) + '</div>';
+    return { html: head + r.html, cls: r.cls };
+  }
+
+  function renderAnswer(result){
     // Mirrors layer5_execution.run()'s real modes -- one render path per
     // {status, mode} combination it actually returns, nothing invented.
     if (result.status === 'success' && result.mode === 'fact_bypass') {
@@ -276,6 +297,7 @@ var AskAnswer = (function(){
     if (result.status === 'success' && result.mode === 'metric_bypass') {
       const vf = result.value_fact || {}, m = result.metric || {};
       let html = esc(vf.fact_text);
+      if (result.origin_note) html += '<div class="chat-caption">' + esc(result.origin_note) + '</div>';
       html += renderProvenance([
         badge('confirmed metric: ' + (m.metric_name || ''), 'badge-accent'),
         vf.computed_at ? '<span>computed ' + esc(vf.computed_at) + (result.refreshed_live ? ' (refreshed just now)' : '') + '</span>' : ''
@@ -297,10 +319,13 @@ var AskAnswer = (function(){
       if (result.summary) html += '<div class="chat-summary">' + esc(result.summary) + '</div>';
       //an answer that used classified data says so, plainly
       if (result.classified_note) html += '<div class="chat-classified" role="note">&#9888; ' + esc(result.classified_note) + '</div>';
+      if (result.origin_note) html += '<div class="chat-caption">' + esc(result.origin_note) + '</div>';
       //the first query was refused and a corrected one answered -- said, not hidden
       if (result.repair_note) html += '<div class="chat-caption">' + esc(result.repair_note) + '</div>';
       if (result.join_note) html += '<div class="chat-caption">' + esc(result.join_note) + '</div>';
       if (result.bridge_note) html += '<div class="chat-caption">' + esc(result.bridge_note) + '</div>';
+      if (result.how_joined) html += '<div class="chat-caption">' + esc(result.how_joined) + '</div>';
+      if (result.label_note) html += '<div class="chat-caption">' + esc(result.label_note) + '</div>';
       html += renderKpis(result);   //only from the server's summary numbers
       html += renderRowsTable(result);
       html += renderProvenance([

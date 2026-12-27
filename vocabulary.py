@@ -261,9 +261,11 @@ _LATEST_COLUMN = re.compile(r"(last|latest|recent|current|prev)", re.I)
 
 def referenced_tables(tenant_id: str) -> set:
     """tables other tables point to (discovered relationships) -- lookups and masters."""
-    return {r["table_name"].lower() for r in database.fetch_all(
+    out = {r["table_name"].lower() for r in database.fetch_all(
         "SELECT DISTINCT t.table_name FROM table_relationship_metadata r JOIN table_metadata t ON t.table_id = r.target_table_id "
         "WHERE r.tenant_id = :t AND r.active_flag = TRUE AND r.source_table_id <> r.target_table_id", {"t": tenant_id})}
+    pass  # (full-version code removed in the open edition)
+    return out
 
 
 _NEGATION = re.compile(r"\b(not|never|rather than|instead of|unlike|excluding|other than)\b[^.;]{0,40}$", re.I)

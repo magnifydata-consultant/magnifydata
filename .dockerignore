@@ -11,3 +11,20 @@ review_workbooks/*.xlsx
 **/__pycache__/
 **/.pytest_cache/
 .git/
+# the project's own docs, release tooling and Claude Code set-up are not part of the app
+docs/
+release/
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+# run output, backups and landed Iceberg data -- never built into the image
+*.xlsx
+**/*.dump
+**/*.log
+result.json
+results_*/
+iceberg_warehouse/
+**/implementation_log.*.txt
+**/implementation_mode.*.txt
+**/implementation_state.*.json
+**/implementation_state.*.json.imported-*

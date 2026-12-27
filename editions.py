@@ -38,6 +38,12 @@ FULLVER_FEATURES = frozenset({
     "access_control",    # masking policies, grants to others, per-workspace keys (migrate_classification)
     "raid",              # the RAID log (raid)
     "dq_remediation",    # assigning and tracking data-quality fixes (team workflow)
+    # the Platform Knowledge Base ("main app only", marked now)
+    "knowledge_base",    # platform_types, tools/verify_type_rules, Settings -> Platform types
+    # (roadmap N7; "full edition only"): relationships across connections
+    "cross_connection",  # cross_links
+    # (phase 11, design a): the Reporting layer's star schema; needs data layers
+    "reporting",         # reporting_plan
 })
 
 # 2. The whole full-version MODULES the release drops (32; 34 at). Iceberg modules are OPEN and NOT here.
@@ -53,6 +59,16 @@ FULLVER_MODULES = frozenset({
     "reference_glossary", "reference_metric_pack", "suggest_reference_metrics", "suggest_reference_analyses",
     "bind_reference_metrics", "bind_reference_analyses", "standardize_reference_glossary", "link_reference_glossary",
     "raid", "migrate_classification",
+    "platform_types",
+    "landing_types",    # landing creates target tables with the Knowledge Base's types
+    "cross_links",      # relationships across connections (N7)
+    "reporting_plan",   # the Reporting layer's star-schema plan (phase 11, R1)
+    "reporting_views",  # metric views and wide views (phase 11, R3a)
+    "reporting_dictionary",  # definitions on the target, the data dictionary, keys (R3b)
+    "reporting_refresh",  # refresh in order, data as of, views or tables (R4)
+    "reporting_contract",  # the BI contract -- published views, versions, breaking changes (R5)
+    "reporting_facts",  # metric values and breakdowns from the Reporting layer (R6)
+    "reporting_ask",  # the Reporting layer in Ask's catalog, governance inherited (R7a)
 })
 
 MODULE_FEATURE = {
@@ -70,6 +86,9 @@ MODULE_FEATURE = {
     "bind_reference_metrics": "reference_packs", "bind_reference_analyses": "reference_packs",
     "standardize_reference_glossary": "reference_packs", "link_reference_glossary": "reference_packs",
     "raid": "raid", "migrate_classification": "access_control",
+    "platform_types": "knowledge_base", "landing_types": "knowledge_base",
+    "cross_links": "cross_connection",
+    "reporting_plan": "reporting", "reporting_views": "reporting", "reporting_dictionary": "reporting", "reporting_refresh": "reporting", "reporting_contract": "reporting", "reporting_facts": "reporting", "reporting_ask": "reporting",
 }
 
 # features that are full-version code PATHS in shared files, with no module of their own
@@ -98,6 +117,18 @@ FULLVER_TABLES = frozenset({
     "api_sync_log",
     # team workflow: remediation tracking, the RAID log
     "dq_remediation", "raid_entry", "raid_event", "raid_question_link",
+    # the Platform Knowledge Base
+    "kb_release", "platform_canonical_type", "platform_type_rule", "platform_type_alias", "platform_limit",
+    "platform_type_override", "platform_type_verification",
+    "landing_column_type",
+    "cross_connection_link",
+    "cross_link_inclusion",
+    "reporting_object",
+    "reporting_refresh",       # one record per refresh of the Reporting layer
+    "reporting_contract",      # each publish for BI tools, a contract version
+    "reporting_fact_check",    # each metric compared with the Reporting layer, and who chose
+    "reporting_ask",           # Reporting tables in Ask's catalog, and the sources they cover
+    "reporting_ask_trial",     # each dry run of Ask both ways, side by side
 })
 
 # 4.: the ONLY places where code behaves differently in the open edition (beyond switching full-version

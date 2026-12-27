@@ -271,6 +271,9 @@ def bridge_tables(tenant_id: str, table_ids: List[str]) -> tuple:
     the first table's connection. Returns ({bridge table id: {its join columns}}, reason): ({}, None) when the tables
     already connect directly or no path exists (the answer then declines as before); ({}, "too_many") when the path
     would pass MAX_JOIN_TABLES (the answer declines and says so)."""
+    # the graph and the path search live in ask_plan (the whole-question plan uses the same ones,
+    # so the plan Layer 3 chose and the path joined here are one and the same)
+    import ask_plan
     chosen = list(dict.fromkeys(t for t in table_ids if t))
     if len(chosen) < 2:
         return {}, None
@@ -278,51 +281,12 @@ def bridge_tables(tenant_id: str, table_ids: List[str]) -> tuple:
     conn = database.fetch_one("SELECT connection_id FROM table_metadata WHERE table_id = :t", {"t": chosen[0]})
     if not conn:
         return {}, None
-    edges = database.fetch_all(
-        "SELECT r.source_table_id, r.source_column, r.target_table_id, r.target_column, r.is_reviewed, "
-        "COALESCE(r.measured_cardinality, r.cardinality) AS card FROM table_relationship_metadata r "
-        "JOIN table_metadata s ON s.table_id = r.source_table_id AND s.active_flag = TRUE "
-        "JOIN table_metadata g ON g.table_id = r.target_table_id AND g.active_flag = TRUE "
-        "WHERE r.tenant_id = :t AND r.active_flag = TRUE AND s.connection_id = :c AND g.connection_id = :c",
-        {"t": tenant_id, "c": conn["connection_id"]})
-    graph: Dict[str, List[tuple]] = {}
-    for e in edges:
-        if not (e["is_reviewed"] or allow_suggested):
-            continue
-        if (e["card"] or "").upper().replace(" ", "") in ("N:M", "M:N", "N:N", "M:M"):
-            continue
-        graph.setdefault(e["source_table_id"], []).append((e["target_table_id"], e["source_column"], e["target_column"]))
-        graph.setdefault(e["target_table_id"], []).append((e["source_table_id"], e["target_column"], e["source_column"]))
-    tree, bridges = {chosen[0]}, {}
-    for goal in chosen[1:]:
-        if goal in tree:
-            continue
-        prev, frontier, found = {t: None for t in tree}, list(tree), None
-        while frontier and found is None:          # breadth first from everything already joined
-            nxt = []
-            for node in frontier:
-                for other, my_col, other_col in graph.get(node, []):
-                    if other not in prev:
-                        prev[other] = (node, my_col, other_col)
-                        if other == goal:
-                            found = other
-                            break
-                        nxt.append(other)
-                if found:
-                    break
-            frontier = nxt
-        if found is None:
-            return {}, None                         # no path: the answer declines as before
-        node = found
-        while prev[node] is not None:
-            parent, parent_col, node_col = prev[node]
-            for t, col in ((parent, parent_col), (node, node_col)):
-                if t not in chosen:
-                    bridges.setdefault(t, set()).add(col)
-            tree.add(node)
-            node = parent
-        if len(tree | set(chosen)) > MAX_JOIN_TABLES:
-            return {}, "too_many"                   # declined by Layer 5, with the reason
+    graph = ask_plan.join_graph(tenant_id, conn["connection_id"], allow_suggested)
+    bridges, reason, _ = ask_plan.connect(graph, chosen)
+    if reason == "too_many":
+        return {}, "too_many"                       # declined by Layer 5, with the reason
+    if reason:
+        return {}, None                             # no path: the answer declines as before
     return bridges, None
 
 
@@ -567,18 +531,53 @@ def render_prompt(assembled: Dict[str, Any]) -> str:
             # by the table NAMES the query is written with (they used to be internal table ids), each
             # column on its own table, and the rules the executed query is checked against
             names = {s["table"]["table_id"]: s["table"]["table_name"] for s in assembled["slots"]}
+            # "no subqueries, no WITH" used to stand here -- the join rules allow WITH parts,
+            # and totals at their own grain need them
             parts.append("\nJoin paths (join ONLY on these, written JOIN ... ON a.x = b.y; give every table "
-                         "an alias and name every column with it, e.g. e.patient; no subqueries, no WITH; prefer a "
-                         "confirmed path over a suggested one):")
+                         "an alias and name every column with it, e.g. e.patient; prefer a confirmed path over a "
+                         "suggested one):")
             for j in assembled["joins"]:
                 src = names.get(j.get("source_table_id"), j.get("source_table_id"))
                 tgt = names.get(j.get("target_table_id"), j.get("target_table_id"))
                 parts.append(f"  - {src}.{j.get('source_column')} = {tgt}.{j.get('target_column')} "
                              f"({j.get('cardinality') or 'cardinality unknown'}, {j.get('status') or 'confirmed'})")
+            if assembled.get("grain_note"):                 # (M5)
+                parts.append("\n" + assembled["grain_note"])
         else:
             parts.append("\nNo join path exists between the selected tables -- do not guess one.")
         return "\n".join(parts)
     return f"Cannot assemble a prompt -- mode={mode}."
+
+
+def grain_note(names: Dict[str, str], joins: List[Dict[str, Any]]) -> Optional[str]:
+    """(M5): when two of the joined tables each have several rows for one row of a table they
+    share (encounters and medications per patient), a total across them would be multiplied (refuses such a
+    query) -- the prompt says up front which totals to sum on their own. `names`: {table id: name}; `joins`: the
+    relationships among them (source = the pointing side; cardinality N:1, 1:N or 1:1). None when one table reaches
+    every other many-to-one (one grain: nothing to say)."""
+    many_of: Dict[str, List[str]] = {}          # a table -> the tables with several rows per one of its rows
+    for j in joins:
+        s, t = j.get("source_table_id"), j.get("target_table_id")
+        if s not in names or t not in names or s == t:
+            continue
+        c = (j.get("cardinality") or "N:1").upper().replace(" ", "")
+        if c in ("1:1", "ONE-TO-ONE"):
+            continue
+        one, many = (s, t) if c in ("1:N", "ONE-TO-MANY") else (t, s)
+        many_of.setdefault(one, [])
+        if many not in many_of[one]:
+            many_of[one].append(many)
+    shared = [(one, kids) for one, kids in many_of.items() if len(kids) > 1]
+    if not shared:
+        return None
+    lines = []
+    for one, kids in shared:
+        kid_names = [names[k] for k in kids]
+        listed = ", ".join(kid_names[:-1]) + " and " + kid_names[-1]
+        lines.append(f"{listed} each have several rows for one row of {names[one]}")
+    return ("Totals at their own level: " + "; ".join(lines) + ". A total across them in one join would count rows "
+            "more than once. Sum each table's figures in its own WITH part, grouped by the column it joins on, then "
+            "join those results -- never SUM / AVG / COUNT their columns across one join.")
 
 
 # ---------------------------------------------------------------------------
@@ -641,10 +640,14 @@ def assemble(retrieval_result: Dict[str, Any], tenant_id: str, question: str) ->
     if mode == "multi_table":
         slot_contexts = []
         table_ids = []
+        by_table: Dict[str, Dict[str, Any]] = {}
         for slot in retrieval_result.get("slots", []):
             if not slot.get("tables"):
                 continue
             top = slot["tables"][0]
+            if top["table_id"] in by_table:     # a table several parts chose is offered once
+                by_table[top["table_id"]]["slot_text"] += f"; {slot['slot_text']}"
+                continue
             col_scores = {
                 c["column_name"]: c for c in slot.get("columns", [])
                 if c.get("table_id") == top["table_id"]
@@ -653,19 +656,25 @@ def assemble(retrieval_result: Dict[str, Any], tenant_id: str, question: str) ->
             _mark_context_rules(tenant_id, question, ctx)
             _use_glossary_text(tenant_id, question, ctx)
             slot_contexts.append({"slot_type": slot["slot_type"], "slot_text": slot["slot_text"], "table": ctx})
+            by_table[top["table_id"]] = slot_contexts[-1]
             table_ids.append(top["table_id"])
         # (A1): the tables on the path BETWEEN the chosen ones (a bridge such as encounters between
         # medications and payers) -- shortest paths over the relationships Ask may use, at most MAX_JOIN_TABLES in all
         bridges, path_note = bridge_tables(tenant_id, table_ids)
         for bid, keys in bridges.items():
+            # (J4): a table in between keeps every column Ask may use there (governance unchanged:
+            # build_table_context offers approved columns only) -- before, its join columns only, so a column the
+            # question needed on it was refused as "not offered"
             ctx = build_table_context(bid)
-            ctx["columns"] = [c for c in ctx.get("columns", []) if c["column_name"] in keys]   # its join columns only
             ctx["bridge"] = True
-            slot_contexts.append({"slot_type": "bridge", "slot_text": "joins the tables above (its join columns only)",
-                                  "table": ctx})
+            ctx["join_columns"] = sorted(keys)
+            slot_contexts.append({"slot_type": "bridge", "slot_text": "joins the tables above (joined on "
+                                  + ", ".join(sorted(keys)) + "; its other columns may be used too)", "table": ctx})
             table_ids.append(bid)
         joins = joins_among(tenant_id, table_ids)
+        names = {s["table"]["table_id"]: s["table"]["table_name"] for s in slot_contexts}
         out = {"mode": mode, "question": question, "slots": slot_contexts, "joins": joins,
+               "grain_note": grain_note(names, joins),
                "bridges": [b for b in bridges], "path_note": path_note,
                "glossary_context": _glossary_for(tenant_id, question, retrieval_result.get("glossary_context"))}
         out["prompt"] = render_prompt(out)

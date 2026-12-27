@@ -208,14 +208,21 @@ def validate_join_sql(sql: str, table_names, allowed_joins):
             if isinstance(target, exp.Star) or (isinstance(target, exp.Column) and isinstance(target.this, exp.Star)):
                 raise SqlValidationError("A query that joins tables must name each column it returns (no * ).")
     aliases = {d: None for d in derived}
+    _unset = object()
     for t in stmt.find_all(exp.Table):
         name = (t.name or "").lower()
         if name in derived and not t.args.get("db"):
-            continue                                 # reading a WITH part by its name
+            # reading a WITH part -- by its name or a short name (`FROM by_payer b`): the short name, too, names
+            # what the query computed (None), and only that
+            key = (t.alias or name).lower()
+            if aliases.get(key, _unset) not in (_unset, None):
+                raise SqlValidationError(f"The alias {key} names two different things; give each its own alias.")
+            aliases[key] = None
+            continue
         if name not in allowed_tables:
             raise SqlValidationError(f"The query names a table that was not selected for this question: {t.name}.")
         for key in {(t.alias_or_name or name).lower(), name}:
-            if aliases.get(key, name) != name:
+            if aliases.get(key, name) != name:     # also a short name already given to a WITH part (None)
                 raise SqlValidationError(f"The alias {key} names two different things; give each its own alias.")
             aliases[key] = name
     pairs = set()

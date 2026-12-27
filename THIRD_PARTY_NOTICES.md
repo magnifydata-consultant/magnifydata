@@ -17,38 +17,38 @@ Installed from `requirements.txt` and `requirements-added.txt` when the image is
 
 | Package | Version | Licence |
 |---|---|---|
-| SQLAlchemy | 2.1.9 | MIT |
+| SQLAlchemy | 2.1.6 | MIT |
 | psycopg2-binary | 2.9.13 | LGPL with exceptions |
-| python-dotenv | 1.2.3 | BSD-3-Clause |
+| python-dotenv | 1.2.4 | BSD-3-Clause |
 | pandas | 2.3.3 | BSD 3-Clause License |
 | pyarrow | 23.0.1 | Apache-2.0 |
 | pyiceberg | 0.12.0 | Apache-2.0 |
 | duckdb | 1.5.6 | MIT License |
-| sqlglot | 30.33.0 | MIT |
-| PyMySQL | 1.2.4 | MIT |
-| cryptography | 50.0.1 | Apache-2.0 OR BSD-3-Clause |
+| sqlglot | 30.25.0 | MIT |
+| PyMySQL | 1.2.3 | MIT |
+| cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
 | openpyxl | 3.1.5 | MIT |
 | tiktoken | 0.14.0 | MIT License |
-| reportlab | 5.0.1 | BSD License |
+| reportlab | 5.1.0 | BSD License |
 | paramiko | 5.1.0 | LGPL-2.1 |
-| boto3 | 1.44.9 | Apache-2.0 |
-| azure-storage-blob | 12.31.1 | MIT License |
-| azure-identity | 1.27.0 | MIT |
+| boto3 | 1.43.118 | Apache-2.0 |
+| azure-storage-blob | 12.31.0 | MIT License |
+| azure-identity | 1.26.0 | MIT |
 | google-cloud-storage | 3.17.1 | Apache-2.0 |
 | snowflake-connector-python | 4.8.1 | Apache-2.0 |
-| databricks-sql-connector | 4.9.0 | Apache-2.0 |
-| pyodbc | 5.5.0 | MIT-0 |
+| databricks-sql-connector | 4.8.0 | Apache-2.0 |
+| pyodbc | 5.3.0 | MIT |
 | requests | 2.34.2 | Apache-2.0 |
 | fastavro | 1.13.1 | MIT |
 | deltalake | 1.6.6 | Apache-2.0 |
 | xlrd | 2.0.2 | BSD |
-| oracledb | 26.1.0 | UPL-1.0 OR Apache-2.0 |
+| oracledb | 26.0.1 | UPL-1.0 OR Apache-2.0 |
 | Flask | 3.1.3 | BSD-3-Clause |
-| authlib | 1.9.10 | BSD-3-Clause |
+| authlib | 1.9.1 | BSD-3-Clause |
 | bcrypt | 5.0.0 | Apache-2.0 |
 | python-docx | 1.2.0 | MIT |
 | jsonschema | 4.26.0 | MIT |
-| PyYAML | 6.0.3 | MIT |
+| PyYAML | 6.0.5 | MIT |
 | gunicorn | 23.0.0 | MIT |
 
 Used as libraries, unmodified, under the GNU Lesser General Public Licence (or a similar weak-copyleft licence): psycopg2-binary, paramiko. Their source is available from their projects.

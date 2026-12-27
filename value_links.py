@@ -172,7 +172,11 @@ def _expr(family: str, c: Dict[str, Any]) -> str:
 def counting_sql(family: str, columns: Sequence[Dict[str, Any]], pairs: Sequence[Tuple[int, int]]) -> Optional[str]:
     """ONE statement (so every table is counted at the same moment) returning rows (kind, a, b, x, y):
     kind 't' = a source column's distinct values x and non-empty rows y; kind 'm' = how many of source a's distinct
-    values x, and of its rows y, are found in key b. None on an engine this module has no SQL for yet."""
+    values x, and of its rows y, are found in key b. None on an engine this module has no SQL for yet.
+
+    the match part joins on the VALUE and groups by column pair; it does not join the pair list. `evaluate`
+    keeps only the listed pairs. Joining a list of ~1,000 pairs made PostgreSQL pair every key value with every pair
+    pointing at it and sort millions of rows -- past the 5-minute limit on a 300,000-row database."""
     if family not in ("postgresql", "mysql") or not pairs:
         return None
     by_i = {c["i"]: c for c in columns}
@@ -182,15 +186,13 @@ def counting_sql(family: str, columns: Sequence[Dict[str, Any]], pairs: Sequence
                f"WHERE {by_i[i]['quoted']} IS NOT NULL GROUP BY {_expr(family, by_i[i])}" for i in sources]
     k_parts = [f"SELECT DISTINCT {i} AS c, {_expr(family, by_i[i])} AS v FROM {by_i[i]['qualified']} "
                f"WHERE {by_i[i]['quoted']} IS NOT NULL" for i in targets]
-    p_parts = [f"SELECT {a} AS a, {b} AS b" for a, b in pairs]
     return (
         f"WITH s AS ({' UNION ALL '.join(s_parts)}), "
-        f"k AS ({' UNION ALL '.join(k_parts)}), "
-        f"p AS ({' UNION ALL '.join(p_parts)}) "
+        f"k AS ({' UNION ALL '.join(k_parts)}) "
         "SELECT 't' AS kind, s.c AS a, NULL AS b, COUNT(*) AS x, SUM(s.n) AS y FROM s WHERE s.v <> '' GROUP BY s.c "
         "UNION ALL "
-        "SELECT 'm' AS kind, p.a, p.b, COUNT(*) AS x, SUM(s.n) AS y FROM p JOIN s ON s.c = p.a "
-        "JOIN k ON k.c = p.b AND k.v = s.v WHERE s.v <> '' GROUP BY p.a, p.b"
+        "SELECT 'm' AS kind, s.c AS a, k.c AS b, COUNT(*) AS x, SUM(s.n) AS y FROM s "
+        "JOIN k ON k.v = s.v WHERE s.v <> '' GROUP BY s.c, k.c"
     )
 
 

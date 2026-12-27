@@ -29,6 +29,8 @@ FACT_NAMES = ("tables", "columns", "tables_with_key", "tables_without_descriptio
               "pii_columns_reviewed", "pii_columns_candidate",
               # (SAR-11, open-source scope)
               "subject_areas", "standalone_tables", "landing_columns", "code_list_columns",
+              # (links across connections, 0 in an edition without them)
+              "cross_connection_links", "cross_connection_unchecked",
               # (SAR-12, data contracts)
               "required_columns", "contract_references", "allowed_values_checked", "allowed_value_conflicts",
               "odcs_files", "odcs_files_valid", "contract_fingerprint", "content_fingerprint",
@@ -153,6 +155,12 @@ def collect(tenant_id: str, connection_id: str) -> Tuple[Dict[str, Fact], List[D
     add("measured_joins", r.get("measured"), "Measured", "joins", rel, measured_at)
     add("joins_not_full", r.get("not_full"), "Measured", "joins", rel, measured_at)
     add("value_proposals", r.get("proposals"), "Measured", "relationships", rel)
+    # links across connections with a side here (suggested or confirmed)
+    xl = []
+    pass  # (full-version code removed in the open edition)
+    xsrc = {"table": "relationships across connections", "key": {"connection_id": connection_id}}
+    add("cross_connection_links", len(xl), "Measured", "links", xsrc)
+    add("cross_connection_unchecked", sum(1 for x in xl if x["status"] != "confirmed"), "Measured", "links", xsrc)
 
     prof = _one("WITH latest AS (SELECT DISTINCT ON (table_id) * FROM table_profile WHERE tenant_id = :t AND "
                 f"table_id IN ({_TABLES}) ORDER BY table_id, profiled_at DESC, profile_id DESC) "
@@ -284,6 +292,7 @@ def collect_tables(tenant_id: str, connection_id: str) -> Dict[str, List[Dict[st
                       "How known": ", ".join(how) or r["relationship_type"],
                       "Match rate": f"{float(r['match_rate']) * 100:.0f}%" if r["match_rate"] is not None else "not measured",
                       "Cardinality": r["card"] or "not measured"})
+    pass  # (full-version code removed in the open edition)
     return {"subject_areas": [{"Subject area": f"Around {g['name']}", "Tables": ", ".join(g["tables"]),
                                "Table count": len(g["tables"])} for g in groups],
             "dictionary": dictionary, "joins": joins, "code_lists": code_lists, "landing": landing}

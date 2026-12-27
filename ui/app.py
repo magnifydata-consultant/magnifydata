@@ -1011,6 +1011,133 @@ pass  # (full-version code removed in the open edition)
 pass  # (full-version code removed in the open edition)
 
 
+# =============================================================================
+# (phase 12, C1) -- web API (REST) connection pages. Open edition. Everything that calls the API or
+# changes the connection is ADMIN ONLY; everyone may read the page and the runs. Never a secret on a page.
+# =============================================================================
+def _rest_redirect(cid: str, message: str):
+    return redirect(url_for("rest_page", connection_id=cid, message=message))
+
+
+def _rest_targets(tid):
+    return [t for t in database.fetch_all(
+        "SELECT connection_id, connection_name, type FROM connection_metadata WHERE tenant_id = :t AND "
+        "connection_role = 'TARGET' AND active_flag = TRUE ORDER BY connection_name", {"t": tid})
+        if (t["type"] or "").lower() in ("postgresql", "postgres")]
+
+
+@app.route("/rest-connections/new", methods=["GET", "POST"])
+@auth.admin_required
+def rest_new():
+    import rest_api as RA
+    tid = get_active_tenant()["tenant_id"]
+    values, error = {}, None
+    if request.method == "POST":
+        _require_csrf()
+        values = {k: request.form.get(k, "").strip() for k in ("name", "base_url", "landing_target", "landing_schema",
+                                                               "login_method")}
+        cred = {k[len("cred_"):]: v for k, v in request.form.items() if k.startswith("cred_") and v != ""}
+        try:
+            cid = RA.create_rest_connection(tid, _admin_actor(), name=values["name"], base_url=values["base_url"],
+                                            landing_target_id=values["landing_target"],
+                                            landing_schema=values["landing_schema"],
+                                            login_method=values["login_method"] or "none", credential=cred)
+            return _rest_redirect(cid, "Web API connection created. Add a resource -- the address of the records "
+                                       "to read.")
+        except (ValueError, PermissionError) as exc:
+            error = str(exc)
+    return render_template("rest_new.html", active="connections", page_title="New web API connection",
+                           methods=RA.METHODS, targets=_rest_targets(tid), values=values, error=error), \
+        (400 if error else 200)
+
+
+def _rest_page(connection_id, proposal=None, message=None, status=200):
+    import rest_api as RA
+    tid = _own_connection(connection_id)
+    try:
+        d = RA.describe(tid, connection_id)
+    except RA.RestError:
+        abort(404)
+    return render_template("rest_connection.html", active="connections", page_title=d["name"], d=d,
+                           proposal=proposal, types=RA.TYPES, styles=RA.STYLES,
+                           log=RA.sync_log(tid, connection_id, limit=100), message=message,
+                           landed=database.fetch_one("SELECT connection_name FROM connection_metadata WHERE "
+                                                     "connection_id = :c", {"c": f"{connection_id}_landed"})), status
+
+
+@app.route("/rest-connections/<connection_id>")
+def rest_page(connection_id):
+    return _rest_page(connection_id, message=request.args.get("message"))
+
+
+@app.route("/rest-connections/<connection_id>/resource", methods=["POST"])
+@auth.admin_required
+def rest_resource(connection_id):
+    import rest_api as RA
+    _require_csrf()
+    tid = _own_connection(connection_id)
+    f = request.form
+    name = f.get("name", "").strip()
+    try:
+        if f.get("remove"):
+            RA.remove_resource(tid, connection_id, _admin_actor(), name)
+            return _rest_redirect(connection_id, f"Resource '{name}' removed -- its landed table stays.")
+        paging = {k: f.get(k, "").strip() for k in ("style", "page_param", "size_param", "size", "offset_param",
+                                                    "limit_param", "cursor_param", "cursor_path", "next_path")}
+        RA.set_resource(tid, connection_id, _admin_actor(), name=name, path=f.get("path", ""),
+                        records_path=f.get("records_path", ""), paging=paging,
+                        key=[k for k in f.get("key", "").split(",")],
+                        incremental={"field": f.get("inc_field", ""), "param": f.get("inc_param", "")})
+    except (ValueError, PermissionError) as exc:
+        return _rest_redirect(connection_id, f"Not saved: {exc}")
+    return _rest_redirect(connection_id, f"Resource '{RA._snake(name)}' saved. Read a sample to see its fields.")
+
+
+@app.route("/rest-connections/<connection_id>/sample", methods=["POST"])
+@auth.admin_required
+def rest_sample(connection_id):
+    import rest_api as RA
+    _require_csrf()
+    tid = _own_connection(connection_id)
+    try:
+        prop = RA.sample(tid, connection_id, _admin_actor(), request.form.get("resource", ""))
+    except RA.RestError as exc:
+        return _rest_page(connection_id, message=f"The sample could not be read: {exc}")
+    return _rest_page(connection_id, proposal=prop)
+
+
+@app.route("/rest-connections/<connection_id>/confirm", methods=["POST"])
+@auth.admin_required
+def rest_confirm(connection_id):
+    import rest_api as RA
+    _require_csrf()
+    tid = _own_connection(connection_id)
+    land = set(request.form.getlist("land"))
+    cols = [{"source": s, "type": request.form.get(f"type_{s}", "text")} for s in request.form.getlist("field")
+            if s in land]
+    name = request.form.get("resource", "")
+    try:
+        out = RA.confirm(tid, connection_id, _admin_actor(), name, cols)
+    except (ValueError, PermissionError) as exc:
+        return _rest_redirect(connection_id, f"Not confirmed: {exc}")
+    return _rest_redirect(connection_id, f"Columns of '{name}' confirmed: {len(out)} field(s) will land.")
+
+
+@app.route("/rest-connections/<connection_id>/sync", methods=["POST"])
+@auth.admin_required
+def rest_sync(connection_id):
+    import rest_api as RA
+    _require_csrf()
+    tid = _own_connection(connection_id)
+    try:
+        r = RA.sync(tid, connection_id, _admin_actor())
+    except RA.RestError as exc:
+        return _rest_redirect(connection_id, str(exc))
+    return _rest_redirect(connection_id, "Synced. " + "; ".join(
+        f"{x['resource']}: {x['status']}" + (f" ({x['rows']:,} rows)" if x["status"] == "landed" else "")
+        + (f" -- {x['reason']}" if x.get("reason") else "") for x in r["results"]))
+
+
 @app.route("/connections/new", methods=["GET", "POST"])
 @auth.admin_required
 def connection_new():
@@ -1268,6 +1395,33 @@ def _built_from(tid, table_id):
         return None
 
 
+def _landed_as(tid, table_id, column_name=None):
+    """(roadmap N5, 5b): what the table's columns were landed as in each target database; in the
+    open edition (no typed landing there)."""
+    pass  # (full-version code removed in the open edition)
+    return []
+
+
+def _run_landing_summary(run_id):
+    """{table_id: one plain sentence} for the tables this run created in a target database."""
+    pass  # (full-version code removed in the open edition)
+    return {}
+
+
+# a run's stored error is shown only when MagnifyData wrote it for a person; a record
+# from before can hold a driver's text, the SQL, table names -- then the page says it in plain words.
+_PLAIN_RUN_ERRORS = ("Not landed:", "No column of ", "The table could not be landed.", "The run could not be completed.",
+                     "No heartbeat update in ")
+
+
+def _shown_error(text, sentence):
+    if not text:
+        return text
+    if text.startswith(_PLAIN_RUN_ERRORS):
+        return text
+    return sentence + " The technical details are kept in the server log."
+
+
 @app.route("/catalog/<table_id>")
 def table_detail(table_id):
     tid = get_active_tenant()["tenant_id"]
@@ -1350,6 +1504,7 @@ def table_detail(table_id):
         table_relationships=table_relationships, table_names_by_id=table_names_by_id,
         value_proposals=_value_proposals(tid, table_id) if tab == "relationships" else [],
         db_notes=_db_notes(tid, table_id) if tab == "columns" else {},
+        landed_as=_landed_as(tid, table_id) if tab == "columns" else [],
         profile=profile, lineage_chain=lineage_chain, schema_changes=schema_changes_for_table,
         built_from=_built_from(tid, table_id) if tab == "lineage" else None,
         preview_role=preview_role, preview_rows=preview_rows, preview_error=preview_error,
@@ -1537,6 +1692,7 @@ def column_detail(table_id, column_name):
         completeness_pct=completeness_pct, metrics=metrics,
         relationships_for_column=relationships_for_column, table_names=table_names,
         lineage_chain=lineage_chain, message=request.args.get("message"),
+        landed_as=_landed_as(tid, table_id, column_name),
     )
 
 
@@ -1731,6 +1887,9 @@ pass  # (full-version code removed in the open edition)
 
 
 pass  # (full-version code removed in the open edition)
+
+
+pass  # (full-version code removed in the open edition)
 pass  # (full-version code removed in the open edition)
 
 
@@ -1827,6 +1986,12 @@ def questions_page():
 # the RAID log (SAR-08's registers): entries from the RAID catalog, linked to the questions;
 # a person records owner / dates / ratings and closes or reopens an entry, always with a reason.
 # full-version -- absent from the open edition.
+pass  # (full-version code removed in the open edition)
+
+
+# (roadmap N4) -- Settings -> Platform types: the Knowledge Base's data types per platform, in plain
+# words; anyone in the workspace reads and tries a column; administrators override one rule for THIS workspace (a
+# reason required) and switch an override off. Full edition only.
 pass  # (full-version code removed in the open edition)
 
 
@@ -2204,7 +2369,32 @@ def ask_page():
     """
     tid = get_active_tenant()["tenant_id"]
     llm_enabled = governance.llm_call_allowed(tid, requires_samples=False)
-    return render_template("ask.html", active="ask", page_title="Ask MagnifyData", llm_enabled=llm_enabled)
+    # (N6): the person's earlier turns of the conversation -- questions and outcomes, no values
+    import ask_conversation
+    person = _asker_id()
+    turns = ask_conversation.history(tid, person) if person else []
+    for t in turns:
+        t["outcome"] = ask_conversation.outcome(t)
+    return render_template("ask.html", active="ask", page_title="Ask MagnifyData", llm_enabled=llm_enabled,
+                           turns=turns)
+
+
+def _asker_id():
+    """who is asking, from the database -- the conversation is theirs."""
+    u = auth.current_user() or {}
+    return u.get("email") or u.get("user_id")
+
+
+@app.route("/ask/new", methods=["POST"])
+def ask_new_chat():
+    """(B3): 'New chat' -- the person's own remembered turns are deleted. The form token is checked
+    for every POST (_csrf_gate)."""
+    _require_csrf()
+    import ask_conversation
+    person = _asker_id()
+    if person:
+        ask_conversation.clear(get_active_tenant()["tenant_id"], person)
+    return redirect(url_for("ask_page"))
 
 
 @app.route("/ask/api", methods=["POST"])
@@ -2236,7 +2426,9 @@ def ask_api():
         # the question runs as the person asking -- their role and who they are
         # the role and the person come from the DATABASE (auth.current_user), never the cookie
         _asker = auth.current_user() or {}
-        result = layer5_execution.run(tid, None, question, role=_asker.get("role") or "analyst",
+        # (N6): asked as a turn of the person's conversation -- a follow-up is rewritten first
+        import ask_conversation
+        result = ask_conversation.ask(tid, question, role=_asker.get("role") or "analyst",
                                       person=_asker.get("email") or _asker.get("user_id"))
     except Exception as exc:  # noqa: BLE001 -- a chat turn must always get a structured reply, never a 500 page
         import public_errors
@@ -2293,7 +2485,7 @@ def facts_page():
     # Job 2 -- current value of each confirmed metric.
     metric_values = database.fetch_all(
         """
-        SELECT f.fact_id, f.fact_text, f.computed_at, m.metric_name, t.table_name, c.connection_name
+        SELECT f.fact_id, f.fact_text, f.fact_value, f.computed_at, m.metric_name, t.table_name, c.connection_name
         FROM intelligence_fact f
         JOIN metric_metadata m ON m.metric_id = f.source_metric_id
         LEFT JOIN table_metadata t ON t.table_id = m.base_table_id
@@ -2312,6 +2504,11 @@ def facts_page():
         f["stale"] = facts_layer.is_stale("analytical", f["computed_at"], cutoffs)
     for f in metric_values:
         f["stale"] = facts_layer.is_stale("metric_value", f["computed_at"], cutoffs)
+        try:                                  # where the value comes from (the source by default)
+            fv = json.loads(f.get("fact_value") or "{}")
+        except (TypeError, ValueError):
+            fv = {}
+        f["origin"] = "Reporting layer" if fv.get("origin") == "reporting" else "Source"
     pending = [f for f in analytical if not f["is_reviewed"]]
     approved = [f for f in analytical if f["is_reviewed"] and f["active_flag"]]
     rejected = [f for f in analytical if f["is_reviewed"] and not f["active_flag"]]
@@ -2554,6 +2751,16 @@ def relationships_find_route():
     return redirect(url_for("relationships_page", connection_id=cid, message=msg))
 
 
+def _across_connections(tid):
+    """(N7 build 2): the Relationships page's section for links ACROSS connections -- None
+    in an edition without them."""
+    pass  # (full-version code removed in the open edition)
+    return None
+
+
+pass  # (full-version code removed in the open edition)
+
+
 @app.route("/relationship/<relationship_id>/confirm", methods=["POST"])
 def confirm_relationship_route(relationship_id):
     tid = get_active_tenant()["tenant_id"]
@@ -2604,11 +2811,15 @@ def run_detail(run_id):
     else:
         run["duration_seconds"] = None
     logs = metadata.list_etl_logs_for_run(run_id, tid)
+    landing = _run_landing_summary(run_id)
+    run["error"] = _shown_error(run.get("error"), "The run could not be completed.")
     for l in logs:
         if l.get("start_time") and l.get("dateandtime"):
             l["duration_seconds"] = (l["dateandtime"] - l["start_time"]).total_seconds()
         else:
             l["duration_seconds"] = None
+        l["error"] = _shown_error(l.get("error"), "The table could not be landed.")
+        l["landed_as"] = landing.get(l.get("table_id"))
     return render_template("run_detail.html", active="runs", page_title=f"Run {run_id[:8]}", run=run, logs=logs)
 
 
@@ -3296,6 +3507,7 @@ def relationships_page():
         connections=connections, selected_connection_id=selected_connection_id,
         rels=rels, table_names=table_names, svg_nodes=svg_nodes, svg_edges=svg_edges,
         svg_width=svg_width, svg_height=svg_height, message=request.args.get("message"),
+        across=_across_connections(tid),
     )
 
 

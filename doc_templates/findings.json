@@ -34,6 +34,21 @@
    "why": "Every report that combines tables relies on these links; an unconfirmed one can silently double or drop rows.",
    "todo": "The data owner confirms or rejects each proposed relationship on the Relationships page."
   },
+  "cross_links_unconfirmed": {
+   "rank": 21,
+   "only_if": "cross_connection_unchecked",
+   "title": "Links to other databases are not confirmed",
+   "found": {
+    "label": "Measured",
+    "facts": [
+     "cross_connection_unchecked",
+     "cross_connection_links"
+    ],
+    "text": "{cross_connection_unchecked} of {cross_connection_links} {cross_connection_links:link|links} between this data and another database {cross_connection_unchecked:is a suggestion|are suggestions} from scrambled samples that no person has confirmed."
+   },
+   "why": "Combining data from two databases is only as good as the link between them; an estimate from samples can be wrong, so only confirmed links will be used to answer questions across databases.",
+   "todo": "The data owner confirms or rejects each link under \"Across connections\" on the Relationships page."
+  },
   "personal_unreviewed": {
    "rank": 30,
    "only_if": "pii_columns_candidate",

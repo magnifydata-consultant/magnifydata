@@ -20,6 +20,7 @@ import argparse
 import sys
 
 import database
+import editions
 
 
 def apply_schema(path: str = "sql/schema.sql") -> None:
@@ -43,14 +44,8 @@ def main(argv=None) -> int:
     # the Platform Knowledge Base's built-in rows, replaced from knowledge_base/*.csv on every
     # install / upgrade (overrides and verification results are kept). A failure is loud: the schema is applied,
     # but the app would otherwise run on stale or missing knowledge without saying so.
-    try:
-        import platform_types
-        loaded = platform_types.load_builtin()
-    except Exception as exc:
-        print(f"Schema applied, but the Knowledge Base could not be loaded: {exc}", file=sys.stderr)
-        return 1
-    print(f"Knowledge Base {loaded['kb_version']} loaded: " +
-          ", ".join(f"{t} {n}" for t, n in loaded["rows"].items()))
+    # full edition only -- the open edition has neither the module nor the tables.
+    pass  # (full-version code removed in the open edition)
     return 0
 
 

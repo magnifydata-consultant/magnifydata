@@ -148,6 +148,27 @@
     </tbody>
   </table>
 </div>
+{#- (roadmap N5, 5b): what each column became in each target database MagnifyData created it in#}
+{% for g in landed_as %}
+<div class="panel">
+  <h2>Landed as &mdash; {{ g.target_name }}</h2>
+  <div class="label" style="font-size:11.5px;margin-bottom:8px;">The table was created there {{ g.created_at.strftime('%Y-%m-%d %H:%M') if g.created_at else '' }} with the types the Knowledge Base {{ g.kb_version }} chose. Appending or merging into it later does not change them.</div>
+  <table class="table">
+    <thead><tr><th>Column</th><th>Type at the source</th><th>Became</th><th>How faithful</th><th>Why</th></tr></thead>
+    <tbody>
+      {% for c in g.columns %}
+      <tr>
+        <td class="mono">{{ c.column_name }}</td>
+        <td class="mono">{{ c.declared_type or '\u2014' }}</td>
+        <td class="mono">{{ c.native_type or 'the type the data suggested' }}</td>
+        <td>{{ (c.fidelity or '\u2014')|capitalize }}</td>
+        <td style="font-size:12px;">{{ c.why }}{% if c.note %}<div class="label" style="font-size:10.5px;">{{ c.note }}</div>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
 
 {% elif tab == 'profile' %}
 <div class="panel">

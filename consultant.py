@@ -52,6 +52,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import database
+import editions
 import governance
 
 logger = logging.getLogger("byod.consultant")
@@ -136,6 +137,7 @@ def build_dossier(tenant_id: str, connection_id: str) -> Dict[str, Any]:
             relationships.append({"from": frm, "to": to, "type": r["relationship_type"],
                                   "confirmed": bool(r["is_reviewed"]) or r["relationship_type"] == "foreign key"})
             fk_of[(r["source_table_id"], r["source_column"])] = to
+    pass  # (full-version code removed in the open edition)
     terms = {}
     for r in database.fetch_all(
             """

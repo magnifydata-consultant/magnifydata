@@ -29,7 +29,7 @@ if [ ! -f .env.open ]; then
     "# The web port on this machine (the full MagnifyData uses 5000)." \
     "MAGNIFYDATA_OPEN_PORT=5001" \
     "# true = no sign-in: single user, this machine only (the port is published on 127.0.0.1). Sign-in for the" \
-    "# open edition is not usable yet (DECISIONS.md #608) -- keep true until a release says otherwise." \
+    "# open edition is not usable yet -- keep true until a release says otherwise." \
     "BYOD_AUTH_DISABLED=true" \
     "BYOD_UI_EXPLORER=true" > .env.open
   echo "Wrote .env.open (random passwords and keys)."

@@ -81,6 +81,8 @@ QUEUE_SOURCES: List[Dict[str, Any]] = [
 # (each in its old place: "held" after "unanswered", "entities" last)
 pass  # (full-version code removed in the open edition)
 pass  # (full-version code removed in the open edition)
+pass  # (full-version code removed in the open edition)
+pass  # (full-version code removed in the open edition)
 
 RUN_WORDS = {"successful": ("Finished", "ok"), "failed": ("Failed", "bad"), "running": ("Running", "info")}
 

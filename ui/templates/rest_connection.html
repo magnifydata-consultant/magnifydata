@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block content %}
+{# (phase 12, C1): a web API connection -- its resources, a sample, the confirmed columns, the runs #}
+<div class="top"><div><h1>{{ d.name }}</h1>
+  <div class="sub">Web API &middot; <span class="mono">{{ d.base_url }}</span> &middot; {{ d.login }} &middot; lands into the schema <span class="mono">{{ d.landing }}</span>
+  {% if landed %}&middot; its tables are read as <span class="mono">{{ landed.connection_name }}</span>{% endif %}</div></div>
+  <a href="/connections"><button>Back to connections</button></a></div>
+{{ notice(message) }}
+
+<div class="panel">
+  <h3 style="margin-top:0;">Resources</h3>
+  {% if d.resources %}
+  <table class="table"><thead><tr><th>Table</th><th>Address</th><th>Records at</th><th>Pages</th><th>Key</th><th>How</th><th>Columns</th>{% if is_admin %}<th><span class="sr-only">Actions</span></th>{% endif %}</tr></thead><tbody>
+  {% for k, r in d.resources|dictsort %}
+    <tr><td class="mono">{{ k }}</td><td class="mono">{{ r.path }}</td><td class="mono">{{ r.records_path or '(the reply itself)' }}</td>
+      <td>{{ r.paging.style }}</td><td class="mono">{{ r.key|join(', ') or '-' }}</td>
+      <td>{{ ('only changes, by ' ~ r.incremental.field) if r.incremental else 'in full (replaced each time)' }}</td>
+      <td>{% if r.columns %}{{ r.columns|length }} confirmed{% else %}<span class="badge badge-warn">not confirmed yet</span>{% endif %}</td>
+      {% if is_admin %}<td style="display:flex;gap:6px;">
+        <form method="post" action="/rest-connections/{{ d.connection_id }}/sample"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="resource" value="{{ k }}"><button type="submit" class="pill-btn">Read a sample</button></form>
+        <form method="post" action="/rest-connections/{{ d.connection_id }}/resource" onsubmit="return confirm('Stop reading {{ k }}? Its landed table stays.');"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="name" value="{{ k }}"><input type="hidden" name="remove" value="1"><button type="submit" class="pill-btn">Remove</button></form>
+      </td>{% endif %}</tr>
+  {% endfor %}</tbody></table>
+  {% else %}<div class="label">No resources yet.</div>{% endif %}
+  {% if is_admin %}
+    {% if d.resources %}<form method="post" action="/rest-connections/{{ d.connection_id }}/sync" style="margin-top:10px;"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button type="submit">Sync now</button></form>{% endif %}
+  {% else %}<div class="label" style="margin-top:8px;">An administrator adds the resources, confirms their columns and runs the sync.</div>{% endif %}
+</div>
+
+{% if proposal %}
+<div class="panel">
+  <h3 style="margin-top:0;">Sample of {{ proposal.resource }} -- {{ proposal.records }} records read</h3>
+  <div class="label">The types below are proposed from these records. Untick a field to leave it out; change a type if it is wrong. A later record whose value does not fit is set aside and counted, never landed half-right.</div>
+  <form method="post" action="/rest-connections/{{ d.connection_id }}/confirm">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="resource" value="{{ proposal.resource }}">
+    <table class="table"><thead><tr><th><span class="sr-only">Land</span></th><th>Field</th><th>Column</th><th>Filled in</th><th>Type</th></tr></thead><tbody>
+    {% for c in proposal.columns %}
+      {% set t = c.confirmed_type or c.type %}
+      <tr><td><input type="hidden" name="field" value="{{ c.source }}"><input type="checkbox" name="land" value="{{ c.source }}" aria-label="Land {{ c.source }}" checked></td>
+        <td class="mono">{{ c.source }}{% if c.source in proposal.key %} <span class="badge">key</span>{% endif %}</td><td class="mono">{{ c.name }}</td><td>{{ c.filled }} of {{ proposal.records }}</td>
+        <td><select aria-label="Type of {{ c.source }}" name="type_{{ c.source }}">{% for ty in types %}<option value="{{ ty }}" {{ 'selected' if ty == t else '' }}>{{ ty }}</option>{% endfor %}</select></td></tr>
+    {% endfor %}</tbody></table>
+    <button type="submit">Confirm these columns</button>
+  </form>
+</div>
+{% endif %}
+
+{% if is_admin %}
+<div class="panel">
+  <h3 style="margin-top:0;">Add or change a resource</h3>
+  <form method="post" action="/rest-connections/{{ d.connection_id }}/resource" style="display:grid;grid-template-columns:220px 1fr;gap:6px 12px;align-items:center;max-width:780px;font-size:13px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label class="label" for="r-name">Table name<span class="req" aria-hidden="true">*</span></label><input id="r-name" type="text" name="name" required placeholder="e.g. employees">
+    <label class="label" for="r-path">Path (after the base address)<span class="req" aria-hidden="true">*</span></label><input id="r-path" type="text" name="path" required placeholder="/v1/employees">
+    <label class="label" for="r-rec">Where the records are in the reply</label><input id="r-rec" type="text" name="records_path" placeholder="e.g. data.items -- empty if the reply is the list">
+    <label class="label" for="r-key">Key field(s), comma-separated</label><input id="r-key" type="text" name="key" placeholder="e.g. id">
+    <label class="label" for="r-style">How pages work</label>
+    <select id="r-style" name="style" onchange="showStyle(this.value)">
+      <option value="none">one reply, no pages</option><option value="page">a page number</option><option value="offset">offset and limit</option>
+      <option value="cursor">a cursor in the reply</option><option value="next_url">a "next" address in the reply</option><option value="link_header">the Link header</option></select>
+    <label class="label st-page" for="r-pp">Page parameter</label><input id="r-pp" class="st-page" type="text" name="page_param" value="page">
+    <label class="label st-page" for="r-sp">Page size parameter</label><input id="r-sp" class="st-page" type="text" name="size_param" value="per_page">
+    <label class="label st-offset" for="r-op">Offset parameter</label><input id="r-op" class="st-offset" type="text" name="offset_param" value="offset">
+    <label class="label st-offset" for="r-lp">Limit parameter</label><input id="r-lp" class="st-offset" type="text" name="limit_param" value="limit">
+    <label class="label st-page st-offset" for="r-size">Records per page</label><input id="r-size" class="st-page st-offset" type="number" name="size" value="100" min="1" max="10000">
+    <label class="label st-cursor" for="r-cp">Cursor parameter</label><input id="r-cp" class="st-cursor" type="text" name="cursor_param" value="cursor">
+    <label class="label st-cursor" for="r-cpath">Where the next cursor is</label><input id="r-cpath" class="st-cursor" type="text" name="cursor_path" placeholder="e.g. meta.next_cursor">
+    <label class="label st-next_url" for="r-np">Where the next address is</label><input id="r-np" class="st-next_url" type="text" name="next_path" placeholder="e.g. links.next">
+    <label class="label" for="r-if">"Changed since" field (optional)</label><input id="r-if" type="text" name="inc_field" placeholder="e.g. updated_at -- empty to read in full each time">
+    <label class="label" for="r-ip">Its address parameter</label><input id="r-ip" type="text" name="inc_param" placeholder="e.g. updated_since">
+    <span></span><button type="submit" class="pill-btn" style="justify-self:start;">Save the resource</button>
+  </form>
+  <script>
+  function showStyle(s){ document.querySelectorAll('[class*="st-"]').forEach(function(el){ var on = el.classList.contains('st-' + s);
+    el.style.display = on ? '' : 'none'; if (el.tagName !== 'LABEL') { el.disabled = !on; } }); }
+  showStyle(document.getElementById('r-style').value);
+  </script>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h3 style="margin-top:0;">Runs</h3>
+  <table class="table"><thead><tr><th>When</th><th>Table</th><th>How</th><th>Status</th><th>Rows</th><th>Set aside</th><th>Since</th><th>Notes</th></tr></thead><tbody>
+  {% for r in log %}<tr><td>{{ r.finished_at.strftime('%Y-%m-%d %H:%M') if r.finished_at else '' }}</td><td class="mono">{{ r.resource }}</td><td>{{ r.mode }}</td>
+    <td>{{ r.status|status }}</td><td>{{ '{:,}'.format(r.rows_landed) if r.rows_landed is not none else '' }}</td><td>{{ r.rows_set_aside or '' }}</td>
+    <td class="mono">{{ r.watermark or '' }}</td><td class="label">{{ r.reason or '' }}</td></tr>
+  {% else %}<tr><td colspan="8" class="label">No runs yet.</td></tr>{% endfor %}</tbody></table>
+</div>
+{% endblock %}

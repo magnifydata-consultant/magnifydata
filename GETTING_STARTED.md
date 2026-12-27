@@ -12,7 +12,7 @@ Before you begin, make sure you have:
 
 -   A computer running Windows, macOS, or Linux.
 -   Docker installed and running. On Windows, use Docker Desktop.
--   The MagnifyData Open Source release files.
+-   Git, or the MagnifyData ZIP file from GitHub.
 -   Access credentials for the database or data source you want to
     explore.
 -   An AI provider key, or a computer capable of running a supported
@@ -23,8 +23,15 @@ More memory may be needed when running local AI models.
 
 ## 2. Install and start MagnifyData
 
-Extract the release archive into a dedicated folder. Open a terminal in
-that folder.
+Clone the repository and open its folder:
+
+``` bash
+git clone https://github.com/magnifydata-consultant/magnifydata.git
+cd magnifydata
+```
+
+Without Git, download the ZIP file from GitHub (**Code → Download
+ZIP**), extract it into its own folder and open a terminal there.
 
 ### Windows
 

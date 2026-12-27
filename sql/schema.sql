@@ -1407,6 +1407,23 @@ CREATE TABLE IF NOT EXISTS ai_query_log (
 -- the answer shown to the person carries plain words and a server-log reference instead.
 ALTER TABLE ai_query_log ADD COLUMN IF NOT EXISTS error_detail TEXT;
 
+-- (roadmap N6; B1-B3): Ask as a conversation -- the person's last 5 turns, until "New chat".
+-- What the model may be sent about an earlier turn, and nothing more: the question, how it was understood, the SQL,
+-- the result's column NAMES and row count. Never a value of the answer (B1). Open edition (Ask is open).
+CREATE TABLE IF NOT EXISTS ask_turn (
+    turn_id       BIGSERIAL PRIMARY KEY,
+    tenant_id     TEXT NOT NULL REFERENCES tenant_metadata (tenant_id) ON DELETE CASCADE,
+    person        TEXT NOT NULL,
+    question      TEXT NOT NULL,
+    understood_as TEXT,
+    sql_text      TEXT,
+    column_names  TEXT,
+    row_count     INTEGER,
+    status        TEXT,
+    asked_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS ix_ask_turn_person ON ask_turn (tenant_id, person, asked_at);
+
 CREATE INDEX IF NOT EXISTS ix_ai_query_log_tenant ON ai_query_log (tenant_id);
 CREATE INDEX IF NOT EXISTS ix_ai_query_log_user ON ai_query_log (user_id);
 
@@ -1586,6 +1603,10 @@ ALTER TABLE column_metadata ADD COLUMN IF NOT EXISTS land_excluded BOOLEAN NOT N
 ALTER TABLE column_metadata ADD COLUMN IF NOT EXISTS land_excluded_reason TEXT;
 
 -- (statement referencing an Enterprise table/column omitted)
+-- (docs/PROPOSAL_LAYER_ROLES.md part 1): a layer's ROLES -- what it is for, read by the features
+-- instead of its kind: lands, brings_sources_together, quarantines, keeps_history, answers (comma-separated; '' = none;
+-- (statement referencing an Enterprise table/column omitted)
+-- (data statement on an Enterprise table omitted)
 -- (Enterprise table 'layer_query' omitted)
 -- (Enterprise table 'layer_query_version' omitted)
 -- (statement referencing an Enterprise table/column omitted)
@@ -1597,6 +1618,7 @@ ALTER TABLE tenant_metadata ADD COLUMN IF NOT EXISTS time_zone TEXT;
 -- (Enterprise table 'schedule' omitted)
 -- (Enterprise table 'sched_run' omitted)
 -- (Enterprise table 'alert' omitted)
+-- (statement referencing an Enterprise table/column omitted)
 -- (statement referencing an Enterprise table/column omitted)
 -- (statement referencing an Enterprise table/column omitted)
 -- (statement referencing an Enterprise table/column omitted)
@@ -3053,82 +3075,55 @@ INSERT INTO semantic_evidence_setting (setting_id, tenant_id, setting_name, sett
      'Explorer query history: how many of the newest runs to keep per person (older ones are removed when a new run is recorded)')
 ON CONFLICT (setting_id) DO NOTHING;
 
--- ---------------------------------------------------------------------------
--- the Platform Knowledge Base: data types (built-in configuration)
--- Built-in rows are REPLACED from knowledge_base/*.csv by apply_schema.py on every install / upgrade
--- (platform_types.load_builtin); overrides and verification results are never touched by a load.
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS kb_release (
-    release_id   BIGSERIAL PRIMARY KEY,
-    domain       TEXT NOT NULL,
-    kb_version   TEXT NOT NULL,
-    row_counts   TEXT,
-    loaded_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+-- (Enterprise table 'kb_release' omitted)
+-- (Enterprise table 'platform_canonical_type' omitted)
+-- (Enterprise table 'platform_type_rule' omitted)
+-- (Enterprise table 'platform_type_alias' omitted)
+-- (Enterprise table 'platform_limit' omitted)
+-- (Enterprise table 'platform_type_override' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'platform_type_verification' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'landing_column_type' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'cross_connection_link' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'cross_link_inclusion' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'reporting_object' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'reporting_refresh' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'reporting_contract' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+INSERT INTO semantic_evidence_setting (setting_id, tenant_id, setting_name, setting_value, description) VALUES
+    ('platform:cross_link_codes', NULL, 'cross_link_codes', 2000,
+     'Scrambled codes read per column when matching values across connections (the smallest ones)'),
+    ('platform:cross_link_min_codes', NULL, 'cross_link_min_codes', 30,
+     'Fewest codes an estimate across connections must rest on before a link is suggested')
+ON CONFLICT (setting_id) DO NOTHING;
+-- (Enterprise table 'reporting_fact_check' omitted)
+-- (Enterprise table 'reporting_ask' omitted)
+-- (Enterprise table 'reporting_ask_trial' omitted)
+-- (phase 12, C1): each sync of a web API (REST) connection, one row per resource -- what landed, the
+-- records set aside (a value that did not fit; the field is named, never the value), the new fields the API sent.
+-- Open edition.
+CREATE TABLE IF NOT EXISTS rest_sync_log (
+    run_id          TEXT NOT NULL,
+    tenant_id       TEXT NOT NULL REFERENCES tenant_metadata (tenant_id) ON DELETE CASCADE,
+    connection_id   TEXT NOT NULL REFERENCES connection_metadata (connection_id) ON DELETE CASCADE,
+    resource        TEXT NOT NULL,
+    table_name      TEXT,
+    mode            TEXT,                       -- full | incremental
+    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at     TIMESTAMPTZ,
+    rows_landed     INTEGER,
+    rows_set_aside  INTEGER NOT NULL DEFAULT 0,
+    new_fields      TEXT,
+    status          TEXT NOT NULL,              -- landed | failed
+    watermark       TEXT,                       -- incremental: the newest "changed since" value landed
+    reason          TEXT,
+    run_by          TEXT,
+    PRIMARY KEY (run_id, resource)
 );
-CREATE TABLE IF NOT EXISTS platform_canonical_type (
-    canonical_type TEXT PRIMARY KEY,
-    grp            TEXT,
-    params         TEXT,
-    meaning        TEXT,
-    kb_version     TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS platform_type_rule (
-    canonical_type TEXT NOT NULL,
-    platform       TEXT NOT NULL,
-    priority       INTEGER NOT NULL,
-    condition      TEXT,
-    native_type    TEXT NOT NULL,
-    fidelity       TEXT NOT NULL CHECK (fidelity IN ('exact', 'widened', 'lossy', 'unsupported')),
-    note           TEXT,
-    kb_version     TEXT NOT NULL,
-    PRIMARY KEY (canonical_type, platform, priority)
-);
-CREATE TABLE IF NOT EXISTS platform_type_alias (
-    platform       TEXT NOT NULL,
-    priority       INTEGER NOT NULL,
-    pattern        TEXT NOT NULL,
-    canonical_type TEXT NOT NULL,
-    params         TEXT,
-    needs_profile  TEXT,
-    note           TEXT,
-    kb_version     TEXT NOT NULL,
-    PRIMARY KEY (platform, priority)
-);
-CREATE TABLE IF NOT EXISTS platform_limit (
-    limit_key  TEXT NOT NULL,
-    platform   TEXT NOT NULL,
-    value      TEXT,
-    note       TEXT,
-    kb_version TEXT NOT NULL,
-    PRIMARY KEY (limit_key, platform)
-);
-CREATE TABLE IF NOT EXISTS platform_type_override (
-    override_id    TEXT PRIMARY KEY,
-    tenant_id      TEXT REFERENCES tenant_metadata (tenant_id) ON DELETE CASCADE,  -- NULL = the whole installation
-    canonical_type TEXT NOT NULL,
-    platform       TEXT NOT NULL,
-    native_type    TEXT NOT NULL,
-    fidelity       TEXT NOT NULL CHECK (fidelity IN ('exact', 'widened', 'lossy', 'unsupported')),
-    note           TEXT,
-    reason         TEXT NOT NULL,
-    created_by     TEXT NOT NULL,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    active_flag    BOOLEAN NOT NULL DEFAULT TRUE
-);
-CREATE INDEX IF NOT EXISTS ix_platform_type_override_cell ON platform_type_override (canonical_type, platform, active_flag);
-CREATE TABLE IF NOT EXISTS platform_type_verification (
-    verification_id BIGSERIAL PRIMARY KEY,
-    canonical_type  TEXT NOT NULL,
-    params          TEXT,
-    source_platform TEXT NOT NULL,
-    target_platform TEXT NOT NULL,
-    source_type     TEXT,
-    target_type     TEXT,
-    passed          BOOLEAN NOT NULL,
-    detail          TEXT,
-    kb_version      TEXT,
-    ran_by          TEXT,
-    ran_at          TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS ix_platform_type_verification_pair
-    ON platform_type_verification (canonical_type, source_platform, target_platform, ran_at);

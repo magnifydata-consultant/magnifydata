@@ -59,7 +59,7 @@ person at this machine the administrator.</div>
   <div class="row"><span class="label">Scope</span><span class="mono">{{ c.scope or '\u2014' }}</span></div>
   <div class="row"><span class="label">TLS</span><span>{{ c.tls }}</span></div>
   <div class="row"><span class="label">Login</span><span>{{ c.login_method }}{% if c.user_name %} &middot; <span class="mono">{{ c.user_name }}</span>{% endif %}</span></div>
-  {% if c.engine not in ('files', 'odata') and not c.system %}<div class="row"><span class="label">Jump host</span><span>{% if c.ssh %}<span class="mono">{{ c.ssh }}</span>{% else %}none (direct){% endif %}</span></div>{% endif %}
+  {% if c.engine not in ('files', 'odata', 'rest') and not c.system %}<div class="row"><span class="label">Jump host</span><span>{% if c.ssh %}<span class="mono">{{ c.ssh }}</span>{% else %}none (direct){% endif %}</span></div>{% endif %}
   <div class="row"><span class="label">Credential</span><span>{% if not c.credential_set %}none stored{% elif c.credential_encrypted %}<span class="badge badge-good">stored encrypted</span>{% else %}<span class="badge badge-warn">stored as plain text</span> <span class="note">(an administrator can encrypt it from the command line)</span>{% endif %}</span></div>
   <div class="row"><span class="label">Last test</span><span>{% if c.last_test %}{{ c.last_test.message }} <span class="note">{{ c.last_test.at.strftime('%Y-%m-%d %H:%M') }} &middot; {{ c.last_test.by }}</span>{% else %}never tested{% endif %}</span></div>
   <div class="row"><span class="label">Status</span><span><span class="status"><i class="dot {{ '' if c.active else 'bad' }}"></i>{{ 'Active' if c.active else 'Inactive' }}</span></span></div>
@@ -83,10 +83,13 @@ person at this machine the administrator.</div>
   {% if c.engine == 'odata' %}
   <div style="margin-top:14px;"><a href="/api-connections/{{ c.connection_id }}"><button>Open SaaS connection</button></a></div>
   {% endif %}
+  {% if c.engine == 'rest' %}
+  <div style="margin-top:14px;"><a href="/rest-connections/{{ c.connection_id }}"><button>Open web API connection</button></a></div>
+  {% endif %}
   {% if c.engine == 'files' %}
   <div style="margin-top:14px;"><a href="/files/{{ c.connection_id }}"><button>Open files</button></a></div>
   {% endif %}
-  {% if is_admin and not c.system and c.engine not in ('files', 'odata') %}
+  {% if is_admin and not c.system and c.engine not in ('files', 'odata', 'rest') %}
   <h3>Administrator</h3>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">
     <form method="post" action="/connections/{{ c.connection_id }}/test">

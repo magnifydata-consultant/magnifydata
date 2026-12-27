@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+{# (phase 12, C1): any web API (REST, JSON) as a connection #}
+<div class="top"><div><h1>New web API connection</h1><div class="sub">Read records from any web API that answers in JSON, and land them into a schema of a PostgreSQL target. Nothing lands until you have confirmed its columns.</div></div>
+  <a href="/connections/new"><button>Back</button></a></div>
+{{ notice(error, 'error') }}
+{% if not targets %}<div class="mock-banner">There is no active PostgreSQL TARGET connection to land into yet -- create one first.</div>{% else %}
+<form method="post" action="/rest-connections/new" autocomplete="off" style="display:grid;grid-template-columns:200px 1fr;gap:8px 12px;align-items:center;max-width:780px;font-size:13px;">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="label" for="rn-name">Name<span class="req" aria-hidden="true">*</span></label><input id="rn-name" type="text" name="name" value="{{ values.name or '' }}" required>
+  <label class="label" for="rn-url">Base address<span class="req" aria-hidden="true">*</span></label><input id="rn-url" type="url" name="base_url" value="{{ values.base_url or '' }}" placeholder="https://api.example.com/v1" required>
+  <label class="label" for="rn-login">Sign-in</label>
+  <select id="rn-login" name="login_method" onchange="showLogin(this.value)">{% for k, m in methods.items() %}<option value="{{ k }}" {{ 'selected' if values.login_method == k else '' }}>{{ m[0] }}</option>{% endfor %}</select>
+  <label class="label login-token" for="c-token">Token</label><input id="c-token" class="login-token" type="password" name="cred_token" autocomplete="new-password">
+  <label class="label login-basic" for="c-user">User name</label><input id="c-user" class="login-basic" type="text" name="cred_username">
+  <label class="label login-basic" for="c-pw">Password</label><input id="c-pw" class="login-basic" type="password" name="cred_password" autocomplete="new-password">
+  <label class="label login-api_key" for="c-kn">Key name</label><input id="c-kn" class="login-api_key" type="text" name="cred_key_name" placeholder="e.g. X-Api-Key">
+  <label class="label login-api_key" for="c-ki">The key goes</label><select id="c-ki" class="login-api_key" name="cred_key_in"><option value="header">in a header</option><option value="query">in the address</option></select>
+  <label class="label login-api_key" for="c-k">Key</label><input id="c-k" class="login-api_key" type="password" name="cred_key" autocomplete="new-password">
+  <label class="label login-oauth_client" for="c-tu">Token address</label><input id="c-tu" class="login-oauth_client" type="url" name="cred_token_url">
+  <label class="label login-oauth_client" for="c-ci">Client id</label><input id="c-ci" class="login-oauth_client" type="text" name="cred_client_id">
+  <label class="label login-oauth_client" for="c-cs">Client secret</label><input id="c-cs" class="login-oauth_client" type="password" name="cred_client_secret" autocomplete="new-password">
+  <label class="label login-oauth_client" for="c-sc">Scope (optional)</label><input id="c-sc" class="login-oauth_client" type="text" name="cred_scope">
+  <label class="label" for="rn-tgt">Land into</label>
+  <select id="rn-tgt" name="landing_target">{% for t in targets %}<option value="{{ t.connection_id }}">{{ t.connection_name }}</option>{% endfor %}</select>
+  <label class="label" for="rn-schema">Landing schema<span class="req" aria-hidden="true">*</span></label><input id="rn-schema" type="text" name="landing_schema" value="{{ values.landing_schema or '' }}" placeholder="e.g. hr_api" required>
+  <span></span><span class="label">Only https addresses (a plain http address only for a host your operator has allowed). Secrets are stored encrypted and never shown again.</span>
+  <span></span><button type="submit" style="justify-self:start;">Create</button>
+</form>
+<script>
+function showLogin(m){
+  document.querySelectorAll('[class*="login-"]').forEach(function(el){ var on = el.classList.contains('login-' + m);
+    el.style.display = on ? '' : 'none'; if (el.tagName !== 'LABEL') { el.disabled = !on; } }); }
+showLogin(document.getElementById('rn-login').value);
+</script>
+{% endif %}
+{% endblock %}

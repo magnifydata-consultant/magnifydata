@@ -10,3 +10,25 @@ byod_data/
 review_workbooks/*.xlsx
 __pycache__/
 .pytest_cache/
+
+# personal Claude Code settings stay on this machine
+CLAUDE.local.md
+.claude/settings.local.json
+
+# run output, backups and local working copies stay on this machine
+/*.xlsx
+*.dump
+*.log
+result.json
+results_*/
+iceberg_warehouse/
+implementation_log.*.txt
+implementation_mode.*.txt
+implementation_state.*.json
+implementation_state.*.json.imported-*
+# large test data stays on this machine
+tests/testdb/synthea/
+
+# Ask measurement reports hold a workspace's data values -- kept out of the repository
+tests/ask_eval/baseline_*.json
+tests/ask_eval/report_*.json

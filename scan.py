@@ -6,7 +6,7 @@ by matching values, measures the joins, collects the evidence, raises the questi
 Scan report. No AI: every step here is deterministic (the AI options are chosen afterwards, AI Configuration).
 
     python scan.py --admin you@example.com --workspace "Sales scan" --engine postgresql --host db.example.com \
-                   --database sales --schema public --user reader [--port 5432] [--out exports/scan] [--by mustafa]
+                   --database sales --schema public --user reader [--port 5432] [--out exports/scan] [--by your_name]
     python scan.py --admin you@example.com --tenant-id tenant_sales --connection-id conn_x      (scan again)
 
 The password: typed when asked, or piped on standard input with --password-stdin. Each step's output goes to

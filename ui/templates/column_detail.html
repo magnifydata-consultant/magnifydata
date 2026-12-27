@@ -20,6 +20,10 @@
   <div class="row"><span class="label">Nullable</span><span>{{ 'Yes' if column.nullable else 'No' }}</span></div>
   <div class="row"><span class="label">Primary key</span><span>{{ 'Yes' if column.is_primary_key else 'No' }}</span></div>
   <div class="row"><span class="label">Ordinal position</span><span>{{ column.ordinal_position }}</span></div>
+  {#-: what it became in each target database the table was created in#}
+  {% for l in landed_as %}
+  <div class="row"><span class="label">Landed as ({{ l.target_name }})</span><span><span class="mono">{{ l.native_type or 'the type the data suggested' }}</span>{% if l.fidelity %} &middot; {{ l.fidelity|capitalize }}{% endif %} &middot; <span style="font-size:12px;">{{ l.why }}</span>{% if l.note %}<div class="label" style="font-size:10.5px;">{{ l.note }}</div>{% endif %}</span></div>
+  {% endfor %}
 </div>
 
 <div class="panel">

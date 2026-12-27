@@ -69,6 +69,7 @@ from typing import Any, Dict, List, Optional
 import credential_security
 import chat_llm
 import database
+import editions
 import governance
 import synonym_quality
 
@@ -485,10 +486,17 @@ def build_glossary_context(glossary_matches: List[Dict[str, Any]], table_names: 
 # ---------------------------------------------------------------------------
 # Table / column semantic + trust scoring (governance pre-filter inline)
 # ---------------------------------------------------------------------------
+def _reporting_filter(tenant_id: str) -> str:
+    """which tables Ask may be offered when the workspace has a Reporting layer -- with the switch
+    on, the Reporting tables and not the source tables they cover; off, the sources only. '' without the feature."""
+    pass  # (full-version code removed in the open edition)
+    return ""
+
+
 def score_tables(tenant_id: str, connection_id: Optional[str], slot_vector: List[float],
                   glossary_matches: List[Dict[str, Any]], limit: int = TOP_K_CANDIDATES) -> List[Dict[str, Any]]:
     rows = database.fetch_all(
-        """
+        f"""
         SELECT gc.table_id, gc.compiled_summary, gc.trust_score,
                gc.embedding_vector <=> CAST(:qvec AS vector) AS distance
         FROM governed_context_table gc
@@ -497,6 +505,7 @@ def score_tables(tenant_id: str, connection_id: Optional[str], slot_vector: List
         WHERE gc.tenant_id = :tid AND (:cid IS NULL OR t.connection_id = :cid)
           AND gc.ai_eligible = TRUE
           AND gc.embedding_vector IS NOT NULL
+          {_reporting_filter(tenant_id)}
         ORDER BY distance ASC
         LIMIT :lim
         """,
@@ -547,6 +556,7 @@ def score_columns(tenant_id: str, connection_id: Optional[str], slot_vector: Lis
           AND gc.ai_eligible = TRUE
           AND gc.embedding_vector IS NOT NULL
           {table_filter}
+          {_reporting_filter(tenant_id)}
         ORDER BY distance ASC
         LIMIT :lim
         """,
@@ -567,6 +577,91 @@ def score_columns(tenant_id: str, connection_id: Optional[str], slot_vector: Lis
         })
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored[:limit]
+
+
+# ---------------------------------------------------------------------------
+# (M2): the tables for the WHOLE question, chosen from column evidence
+# ---------------------------------------------------------------------------
+def best_column_by_table(tenant_id: str, connection_id: Optional[str], slot_vector: List[float],
+                         table_ids: List[str]) -> Dict[str, float]:
+    """J1: for each candidate table, how well its BEST column Ask may use matches this part of the question."""
+    if not table_ids:
+        return {}
+    rows = database.fetch_all(
+        f"""
+        SELECT DISTINCT ON (gc.table_id) gc.table_id, gc.embedding_vector <=> CAST(:qvec AS vector) AS distance
+        FROM governed_context_column gc
+        JOIN table_metadata t ON t.table_id = gc.table_id
+        JOIN connection_metadata c ON c.connection_id = t.connection_id AND c.active_flag = TRUE
+        WHERE gc.tenant_id = :tid AND (:cid IS NULL OR t.connection_id = :cid)
+          AND gc.ai_eligible = TRUE AND gc.embedding_vector IS NOT NULL
+          AND gc.table_id = ANY(:ids)
+          {_reporting_filter(tenant_id)}
+        ORDER BY gc.table_id, distance ASC
+        """,
+        {"tid": tenant_id, "cid": connection_id, "qvec": _vec_literal(slot_vector), "ids": list(table_ids)})
+    return {r["table_id"]: round(max(0.0, min(1.0, 1.0 - float(r["distance"]))), 4) for r in rows}
+
+
+def _table_entries(tenant_id: str, table_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """A table chosen through its columns, shaped like score_tables' entries."""
+    if not table_ids:
+        return {}
+    return {r["table_id"]: {"unit": "table", "table_id": r["table_id"], "compiled_summary": r["compiled_summary"],
+                            "trust_score": float(r["trust_score"]) if r["trust_score"] is not None else 0.5,
+                            "similarity": 0.0, "score": 0.0, "exact_glossary_match": False}
+            for r in database.fetch_all(
+                "SELECT table_id, compiled_summary, trust_score FROM governed_context_table WHERE tenant_id = :t "
+                "AND table_id = ANY(:i)", {"t": tenant_id, "i": list(table_ids)})}
+
+
+def plan_slots(tenant_id: str, connection_id: Optional[str], slot_results: List[Dict[str, Any]],
+               vectors: Dict[str, List[float]], glossary_matches: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """J1 + J2: each part's candidate tables (its own top tables), each scored by the better of its best column and
+    its own match; then ONE plan for the whole question (ask_plan.plan). Each part's planned table is
+    put first (Layer 4 takes the first) with that table's columns. All parts on one table -> a one-table answer.
+    No plan covers the question -> the parts keep their former choice (unchanged behaviour)."""
+    import ask_plan
+    fits: List[Dict[str, float]] = []
+    every: List[str] = []
+    for s in slot_results:
+        vec = vectors[s["slot_text"]]
+        # the part's candidates are ITS OWN top tables (by their descriptions); their columns decide between them. A
+        # column elsewhere never pulls a table in: on Synthea the providers table's stored counter "encounters" and
+        # the encounters table's payer-ID column matched "number of encounters" / "payer" best, and answered wrongly
+        cand = [t["table_id"] for t in (s.get("tables") or [])[:ask_plan.MAX_PER_PART]]
+        best = best_column_by_table(tenant_id, connection_id, vec, cand)
+        # the table's own match counts too: "how many encounters" is about the encounters table, not about a
+        # column called "encounters" somewhere else
+        own = {t["table_id"]: float(t.get("similarity") or 0.0) for t in (s.get("tables") or [])}
+        fits.append({t: max(best.get(t, 0.0), own.get(t, 0.0)) for t in cand if t in best or t in own})
+        every += cand
+    conn_of, graphs = ask_plan.load_graphs(tenant_id, every)
+    p = ask_plan.plan(fits, conn_of, graphs)
+    if p is None:
+        return {"mode": "multi_table", "slots": slot_results, "plan": None}
+    known = {t["table_id"] for s in slot_results for t in (s.get("tables") or [])}
+    entries = _table_entries(tenant_id, [t for t in dict.fromkeys(p["tables"]) if t not in known])
+    for s, f, tid in zip(slot_results, fits, p["tables"]):
+        entry = next((t for t in (s.get("tables") or []) if t["table_id"] == tid), None) or \
+            next((t for x in slot_results for t in (x.get("tables") or []) if t["table_id"] == tid), None) or \
+            entries.get(tid) or {"unit": "table", "table_id": tid, "compiled_summary": None, "similarity": 0.0,
+                                 "score": 0.0, "trust_score": 0.5}
+        entry = {**entry, "similarity": max(float(entry.get("similarity") or 0.0), f.get(tid, 0.0))}
+        s["tables"] = [entry] + [t for t in (s.get("tables") or []) if t["table_id"] != tid]
+        s["columns"] = score_columns(tenant_id, connection_id, vectors[s["slot_text"]], glossary_matches,
+                                     table_ids=[tid])
+    info = {"tables": list(dict.fromkeys(p["tables"])), "bridges": sorted(p["bridges"]), "score": p["score"],
+            "options": p.get("options")}
+    if p["single"]:
+        merged: Dict[str, Dict[str, Any]] = {}
+        for s in slot_results:
+            for c in s["columns"]:
+                if c["column_name"] not in merged or c["score"] > merged[c["column_name"]]["score"]:
+                    merged[c["column_name"]] = c
+        return {"mode": "single_table", "table": slot_results[0]["tables"][0],
+                "columns": sorted(merged.values(), key=lambda c: c["score"], reverse=True), "plan": info}
+    return {"mode": "multi_table", "slots": slot_results, "plan": info}
 
 
 # ---------------------------------------------------------------------------
@@ -1249,6 +1344,7 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
 
     slot_results = []
     all_glossary_matches: List[Dict[str, Any]] = []
+    slot_vectors: Dict[str, List[float]] = {}   # kept for the whole-question plan
     for slot in slots_result["slots"]:
         # Re-embed each slot's own text (question-level embedding above is
         # still used for the metric check, which runs against the WHOLE
@@ -1256,6 +1352,7 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
         # question, not a fragment of it).
         slot_vector, slot_tokens = _embed(config, slot["text"], api_key, model, dimensions)
         embed_tokens += slot_tokens
+        slot_vectors[slot["text"]] = slot_vector
         glossary_matches = match_glossary_terms(slot["text"], glossary_terms)
         all_glossary_matches.extend(glossary_matches)
         tables = score_tables(tenant_id, connection_id, slot_vector, glossary_matches)
@@ -1314,6 +1411,20 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
     # future Layer 4 to reason about, so a hard floor here would throw
     # away exactly the transparency this mode exists to provide. Each
     # slot gets a soft low_confidence flag instead.
+    # (M2): one plan for the whole question -- each part's table chosen from column evidence,
+    # the fewest tables joined; every part on one table makes it a one-table answer. A planning failure keeps the
+    # former choice (logged), never stops the answer.
+    try:
+        planned = plan_slots(tenant_id, connection_id, slot_results, slot_vectors, all_glossary_matches)
+    except Exception as exc:  # noqa: BLE001 -- the parts keep their own top tables, as before
+        logger.warning("layer3_retrieval: the whole-question plan failed, keeping each part's own table: %s", exc)
+        planned = {"mode": "multi_table", "slots": slot_results, "plan": None}
+    if planned["mode"] == "single_table":
+        return {"mode": "single_table", "table": planned["table"], "columns": planned["columns"],
+                "plan": planned["plan"], **base_result}
+    slot_results = planned["slots"]
+    base_result["plan"] = planned["plan"]
+
     for s in slot_results:
         top = s["tables"][0] if s["tables"] else None
         s["low_confidence"] = top is None or top["similarity"] < NO_MATCH_SIMILARITY

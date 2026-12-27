@@ -81,4 +81,96 @@
     </tbody>
   </table>
 </div>
+
+{#- (N7 build 2): links found ACROSS connections from scrambled samples; `across` is None in
+    an edition without them.: suggestions are shown with a warning; only confirmed ones will be used in answers.#}
+{% if across %}
+<div class="panel">
+  <h2>Across connections</h2>
+  <div class="label" style="margin-bottom:8px;">A column in one database whose values are found in a key of another
+    database. Each database scrambles its own values and shares only scrambled samples &mdash; no value leaves a
+    database.</div>
+  {% if across.unchecked %}
+  <div class="notice warn" role="status" style="margin-bottom:12px;padding:10px 14px;border:1px solid var(--warn, #d9a400);border-radius:8px;">
+    <strong>{{ across.unchecked }} link{{ 's' if across.unchecked != 1 }} across connections that nobody has checked.</strong>
+    They are suggestions from scrambled samples. Confirm the right ones and reject a wrong one &mdash;
+    only confirmed ones will be used to answer questions across databases, and a rejected one is never suggested again.
+  </div>
+  {% endif %}
+  {% if is_admin %}
+  <form method="post" action="/relationships/across/find" style="margin-bottom:10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button type="submit" class="secondary">Find links across connections</button>
+    <span class="label">Compares every PostgreSQL and MySQL source connection with every other. Can take a few minutes.</span>
+  </form>
+  {% endif %}
+  <table class="table">
+    <thead><tr><th>From</th><th>To</th><th>Found</th><th>Kind</th><th>Status</th><th><span class="sr-only">Confirm or reject</span></th></tr></thead>
+    <tbody>
+      {% for l in across.links %}
+      <tr>
+        <td>{{ l.source_connection or 'A connection' }} &middot; <span class="mono">{{ l.source_table }}.{{ l.source_column }}</span></td>
+        <td>{{ l.target_connection or 'A connection' }} &middot; <span class="mono">{{ l.target_table }}.{{ l.target_column }}</span></td>
+        <td>{{ ((l.estimated_share or 0) * 100)|round|int }}% &middot; <span class="label">{{ l.evidence }}</span>
+          {% if l.included_note %}<div class="label">{{ l.included_note }}</div>{% endif %}</td>
+        <td>{{ 'one-to-one' if l.cardinality == '1:1' else 'many-to-one' }}</td>
+        <td>{% if l.status == 'confirmed' %}<span class="badge badge-good">&#10003; Checked</span>
+            {% elif l.status == 'rejected' %}<span class="badge badge-internal">Rejected</span>
+            {% else %}<span class="badge badge-warn" title="Nobody has confirmed it yet">Suggested &middot; not checked</span>{% endif %}</td>
+        <td style="white-space:nowrap;">
+          {% if l.status != 'confirmed' %}
+          <form method="post" action="/relationships/across/{{ l.link_id }}/confirm" style="display:inline;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button type="submit" class="secondary">Confirm</button></form>
+          {% endif %}
+          {% if l.status != 'rejected' %}
+          <form method="post" action="/relationships/across/{{ l.link_id }}/reject" style="display:inline;" onsubmit="return confirm('Reject this link? It will not be suggested again.');">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button type="submit" class="secondary">Reject</button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="label">No links across connections yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if across.left_out %}
+  <h3 style="margin-top:14px;">Personal and Restricted columns</h3>
+  <div class="label" style="margin-bottom:6px;">Left out of matching across connections unless an administrator
+    includes one, with a reason.</div>
+  <table class="table">
+    <thead><tr><th>Column</th><th>Connection</th><th>Matching</th></tr></thead>
+    <tbody>
+      {% for c in across.left_out %}
+      <tr>
+        <td class="mono">{{ c.table_name }}.{{ c.column_name }}</td>
+        <td>{{ c.connection_name }}</td>
+        <td>
+          {% if c.included %}
+          <span class="badge badge-warn">Included</span> <span class="label">by {{ c.included_by }}: {{ c.reason }}</span>
+          {% if is_admin %}
+          <form method="post" action="/relationships/across/exclude" style="display:inline;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="table_id" value="{{ c.table_id }}"><input type="hidden" name="column_name" value="{{ c.column_name }}">
+            <button type="submit" class="secondary">Stop including</button></form>
+          {% endif %}
+          {% else %}
+          <span class="label">Left out</span>
+          {% if is_admin %}
+          <form method="post" action="/relationships/across/include" style="display:inline-flex;gap:6px;align-items:center;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="table_id" value="{{ c.table_id }}"><input type="hidden" name="column_name" value="{{ c.column_name }}">
+            <label class="label" for="reason-{{ loop.index }}">Reason <span class="req" aria-hidden="true">*</span></label>
+            <input type="text" id="reason-{{ loop.index }}" name="reason" maxlength="500" placeholder="Why it may be compared" required>
+            <button type="submit" class="secondary">Include in matching</button></form>
+          {% endif %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endif %}
 {% endblock %}

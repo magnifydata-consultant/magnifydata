@@ -1,14 +1,32 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="top">
-  <div><h1>Data Layers</h1><div class="sub">Layers you define for this workspace (e.g. Bronze/Silver/Gold) -- configuration only, no fixed set. Assign a table's layer from its Catalog page. Sequence 1 (raw/bronze) can't be targeted by a transformation.</div></div>
+  <div><h1>Data Layers</h1><div class="sub">Layers you define for this workspace (e.g. Bronze/Silver/Gold) -- name them as you like; their roles say what each is for (where data lands, where sources are brought together, which layer answers questions). Assign a table's layer from its Catalog page. Sequence 1 (raw/bronze) can't be targeted by a transformation.</div></div>
 </div>
 
 {{ notice(message) }}
 
+{% if not layers and is_admin %}
+<section class="panel">
+  <h2>Set up this workspace's layers</h2>
+  <div class="sub" style="margin-bottom:10px;">Choose a starting point. Every layer stays editable afterwards: rename it, rewrite what it is for, add layers, change their roles.</div>
+  <form method="post" action="/data-layers/setup">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% for key, t in templates.items() %}
+    <label style="display:block;margin:6px 0;">
+      <input type="radio" name="template" value="{{ key }}" {{ 'checked' if loop.first else '' }}>
+      <strong>{{ t.title }}</strong> -- {{ t.words }}
+      <span class="sub">({% for l in t.layers %}{{ l[0] }}{{ ' \u2192 ' if not loop.last else '' }}{% endfor %})</span>
+    </label>
+    {% endfor %}
+    <div style="margin-top:10px;"><button type="submit" class="primary">Set up layers</button></div>
+  </form>
+</section>
+{% endif %}
+
 <section class="panel">
   <table class="table">
-    <thead><tr><th>Seq</th><th>Layer</th><th>Type</th><th>Target connection</th><th>Default storage</th><th>Retention</th><th>Tables</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <thead><tr><th>Seq</th><th>Layer</th><th>Kind</th><th>Roles</th><th>Target connection</th><th>Default storage</th><th>Retention</th><th>Tables</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
       {% for l in layers %}
       <tr>
@@ -21,6 +39,20 @@
         </td>
         <td>{{ l.layer_name }}<div class="sub" style="margin-top:2px;">{{ l.description or '' }}</div></td>
         <td>{{ l.layer_type or '\u2014' }}</td>
+        <td>
+          {% if l.roles %}{% for r in l.roles %}{{ role_words.get(r, r) }}{{ ', ' if not loop.last else '' }}{% endfor %}{% else %}<span class="label">&mdash;</span>{% endif %}
+          {% if is_admin and l.layer_type != raw_kind and l.active_flag %}
+          <details style="margin-top:4px;"><summary class="label" style="font-size:11px;cursor:pointer;">Change roles</summary>
+            <form method="post" action="/data-layers/{{ l.layer_id }}/roles" style="margin-top:4px;">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              {% for r in settable_roles %}
+              <label style="display:block;font-size:12px;"><input type="checkbox" name="roles" value="{{ r }}" {{ 'checked' if r in l.roles else '' }}> {{ role_words[r] }}</label>
+              {% endfor %}
+              <button type="submit" class="pill-btn" style="margin-top:4px;">Save roles</button>
+            </form>
+          </details>
+          {% endif %}
+        </td>
         <td class="mono">{{ l.target_connection_id or '\u2014' }}</td>
         <td class="mono">{{ l.default_storage_format or '(deployment default)' }}</td>
         <td class="mono">{{ l.default_retention_days if l.default_retention_days is not none else '(inherit)' }}</td>
@@ -35,7 +67,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="9" class="label">No data layers defined yet for this workspace.</td></tr>
+      <tr><td colspan="10" class="label">No data layers defined yet for this workspace.</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -55,8 +87,14 @@
         <input type="text" name="layer_name" placeholder="e.g. Gold" required>
       </div>
       <div>
-        <div class="tenant-label" style="margin-bottom:4px;">TYPE</div>
-        <input type="text" name="layer_type" placeholder="e.g. gold">
+        <div class="tenant-label" style="margin-bottom:4px;">KIND</div>
+        <select aria-label="Kind" name="layer_type">
+          <option value="custom">Your own</option>
+          <option value="clean">Clean (fix values, same shape)</option>
+          <option value="transform">Transform (business rules, reshape)</option>
+          <option value="merge">Merge (bring sources together)</option>
+          <option value="reporting">Reporting (for people, BI tools and Ask; one per workspace)</option>
+        </select>
       </div>
       <div>
         <div class="tenant-label" style="margin-bottom:4px;">TARGET CONNECTION</div>

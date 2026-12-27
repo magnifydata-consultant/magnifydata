@@ -51,6 +51,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import audit
 import database
+import editions
 import governance
 import metadata
 
@@ -1855,10 +1856,16 @@ def extract_metric_value_facts(tenant_id: str, connection_id: str, confirm_large
     governance.require_active_connection(connection_id, tenant_id)
     counts: Dict[str, Any] = {"metrics_processed": 0, "facts_created": 0, "facts_updated": 0, "facts_unchanged": 0,
                               "facts_retired": 0, "facts_kept_after_execution_failure": 0, "failed": [],
-                              "refused": []}
+                              "refused": [], "facts_from_reporting": 0}
     live_metric_ids = set()
+    from_reporting: set = set()
+    pass  # (full-version code removed in the open edition)
     for m in fetch_confirmed_metrics(tenant_id, connection_id):
         counts["metrics_processed"] += 1
+        if m["metric_id"] in from_reporting:
+            live_metric_ids.add(m["metric_id"])
+            counts["facts_from_reporting"] += 1
+            continue
         try:
             computed = _compute_metric_value(tenant_id, m, confirm_large=confirm_large)
         except MetricCostRefused as exc:      # not read -- the last good value is kept, like a failure
@@ -1922,6 +1929,7 @@ def refresh_metric_value(tenant_id: str, metric_id: str) -> Dict[str, Any]:
     if not rows:
         return {"status": "not_confirmed"}
     m = rows[0]
+    pass  # (full-version code removed in the open edition)
     try:
         computed = _compute_metric_value(tenant_id, m)
     except MetricExecutionError as exc:

@@ -163,7 +163,7 @@ models when the optional local AI service is installed.
 
 ### Hosted OpenAI configuration
 
-The implementation guide documents this example configuration:
+An example configuration:
 
 **Search / embedding provider**
 
@@ -196,15 +196,14 @@ Model availability depends on the provider account and its permissions.
 Use the configuration page's test feedback to confirm that the selected
 model can be called.
 
-The application guide also describes DeepSeek as a hosted-provider
-option. Follow the provider choices and validation shown in your
+DeepSeek is also available as a hosted provider. Follow the provider choices and validation shown in your
 installed version rather than assuming that every model name is
 interchangeable.
 
 ### Consultant mode
 
-The implementation guide recommends setting **Magnify Data Consultant
-Mode** to `METADATA_ONLY` for the documented setup. Save the setting
+We recommend setting **Magnify Data Consultant Mode** to
+`METADATA_ONLY`. Save the setting
 after selecting the mode.
 
 ### Local models with Ollama

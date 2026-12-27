@@ -30,6 +30,9 @@
         <td class="mono">{{ l.duration_seconds|duration if l.duration_seconds is not none else '\u2014' }}</td>
         <td class="label">{{ l.error or '' }}</td>
       </tr>
+      {% if l.landed_as %}
+      <tr><td></td><td colspan="7" class="label" style="font-size:11.5px;">Landed as: {{ l.landed_as }}</td></tr>
+      {% endif %}
       {% else %}
       <tr><td colspan="8" class="label">No table-level results recorded for this run.</td></tr>
       {% endfor %}
