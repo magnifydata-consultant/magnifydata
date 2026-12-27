@@ -79,9 +79,12 @@ jobs:
       - name: pip-audit
         run: |
           pip install pip-audit
-          # known, accepted findings may be ignored with --ignore-vuln <ID> (document each in)
-          pip-audit -r requirements.txt -r requirements-added.txt --ignore-vuln PYSEC-0000-filelock-P1-23 || true
-          pip-audit -r requirements.txt -r requirements-added.txt
+          # One accepted finding: CVE-2026-137940, a crash in the ImageMath part of Pillow 13.0.0. No fixed
+          # version is listed; Pillow is only here for reportlab (PDF export), and nothing here or in reportlab uses ImageMath.
+          # Accepted until 31 January 2027: from 1 February the audit fails again. Any other finding fails it today.
+          accepted=""
+          if [[ "$(date -u +%F)" < "2027-02-01" ]]; then accepted="--ignore-vuln CVE-2026-137940"; fi
+          pip-audit -r requirements.txt -r requirements-added.txt $accepted
 
   static-scan:
     name: Static code scan (Bandit)
