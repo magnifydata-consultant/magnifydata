@@ -239,11 +239,24 @@ Docker.
 
 ### Docker is not running
 
-Start Docker Desktop or the Docker service, then check:
+The setup script stops with "Docker Desktop is installed but not
+running". Older versions show "failed to connect to the docker API"
+instead. Open Docker Desktop, wait until it says "Engine running" (or
+start the Docker service on Linux), then check:
 
 ``` bash
-docker compose --env-file .env.open ps
+docker info
 ```
+
+When that shows a "Server" section without an error, run the setup
+script again.
+
+### The app stops with "bash\r: No such file or directory"
+
+Git on Windows changed the line endings of the start script. Current
+versions prevent this. If you cloned an older version, clone the project
+again into a new folder, copy `.env.open` and `byod_data` into it, and
+run the setup script there.
 
 ### The application does not open
 

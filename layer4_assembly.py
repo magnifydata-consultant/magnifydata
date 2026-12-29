@@ -594,6 +594,10 @@ def assemble(retrieval_result: Dict[str, Any], tenant_id: str, question: str) ->
     """
     mode = retrieval_result.get("mode")
 
+    if mode == "ask_back":    # two readings close -- nothing to assemble until the person chooses
+        return {"mode": mode, "prompt": None, "reason": retrieval_result.get("reason"),
+                "choices": retrieval_result.get("choices") or []}
+
     if mode in ("declined", "no_confident_match"):
         # closest_facts (facts_only's "none covers this,
         # but here's what's close") carried through unchanged, same as reason.

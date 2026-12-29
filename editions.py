@@ -44,6 +44,7 @@ FULLVER_FEATURES = frozenset({
     "cross_connection",  # cross_links
     # (phase 11, design a): the Reporting layer's star schema; needs data layers
     "reporting",         # reporting_plan
+    "migration",
 })
 
 # 2. The whole full-version MODULES the release drops (32; 34 at). Iceberg modules are OPEN and NOT here.
@@ -69,6 +70,12 @@ FULLVER_MODULES = frozenset({
     "reporting_contract",  # the BI contract -- published views, versions, breaking changes (R5)
     "reporting_facts",  # metric values and breakdowns from the Reporting layer (R6)
     "reporting_ask",  # the Reporting layer in Ask's catalog, governance inherited (R7a)
+    "reporting_coverage",  # what the Reporting plan leaves out of what the business asks about
+    "migration_plan",
+    "migration_mapping",
+    "migration_load",
+    "migration_delta",
+    "migration_cycle",
 })
 
 MODULE_FEATURE = {
@@ -89,6 +96,9 @@ MODULE_FEATURE = {
     "platform_types": "knowledge_base", "landing_types": "knowledge_base",
     "cross_links": "cross_connection",
     "reporting_plan": "reporting", "reporting_views": "reporting", "reporting_dictionary": "reporting", "reporting_refresh": "reporting", "reporting_contract": "reporting", "reporting_facts": "reporting", "reporting_ask": "reporting",
+    "reporting_coverage": "reporting",
+    "migration_plan": "migration", "migration_mapping": "migration", "migration_load": "migration", "migration_delta": "migration",
+    "migration_cycle": "migration",
 }
 
 # features that are full-version code PATHS in shared files, with no module of their own
@@ -129,6 +139,10 @@ FULLVER_TABLES = frozenset({
     "reporting_fact_check",    # each metric compared with the Reporting layer, and who chose
     "reporting_ask",           # Reporting tables in Ask's catalog, and the sources they cover
     "reporting_ask_trial",     # each dry run of Ask both ways, side by side
+    "migration_project", "migration_object", "migration_signoff",
+    "migration_map_table", "migration_map_column", "migration_value_map", "migration_value_entry",
+    "migration_run", "migration_refused",
+    "migration_round",
 })
 
 # 4.: the ONLY places where code behaves differently in the open edition (beyond switching full-version

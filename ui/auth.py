@@ -60,6 +60,10 @@ from flask import g, has_request_context, redirect, session, url_for  # noqa: E4
 import database  # noqa: E402 -- the backend's shared DB access module (on the path via _BACKEND above)
 import editions  # noqa: E402: sign-in settings are full-version
 
+# the roles a person can have. An administrator changes things, an analyst reads.
+ROLES = ("analyst", "admin")
+pass  # (full-version code removed in the open edition)
+
 logger = logging.getLogger("byod_ui.auth")
 
 # Routes reachable WITHOUT being logged in. Kept as a plain set here (not
@@ -430,8 +434,8 @@ if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "invite":
         # an account with no password -- its owner signs in with Google or Microsoft (bound then)
         role = sys.argv[3] if len(sys.argv) > 3 else "analyst"
-        if role not in ("analyst", "admin"):
-            print("The role is analyst or admin.")
+        if role not in ROLES:
+            print("The role is one of: " + ", ".join(ROLES) + ".")
             sys.exit(1)
         if database.fetch_one("SELECT 1 FROM app_user WHERE email = :e", {"e": sys.argv[2].strip().lower()}):
             print(f"'{sys.argv[2].strip().lower()}' already has an account.")

@@ -246,6 +246,8 @@ input[type=file]{min-height:32px}
   .content table{display:block;overflow-x:auto;max-width:100%}   {# a wide table scrolls inside its own box #}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+{#
+#}
 </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <script>
@@ -267,7 +269,9 @@ input[type=file]{min-height:32px}
 })();
 </script>
 </head>
-<body>
+{#
+#}
+<body{{ app_attrs|default('') }}>
 <a class="skip-link" href="#main">Skip to main content</a>{# (UX-02) #}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></symbol>
@@ -332,13 +336,18 @@ input[type=file]{min-height:32px}
     ("mock:Users", "/mock/Users", "Users", "mock"),
     ("admin_auth_config", "/admin/auth-config", "Auth settings", "admin")])
 ] -%}
+{#-
+-#}
 {%- set here = active if active else ("mock:" ~ page_title if page_title else "") -%}
 {%- set ns = namespace(group="") -%}
 {%- for gname, gicon, items in NAV -%}{%- for key, href, label, kind in items -%}{%- if key == here -%}{%- set ns.group = gname -%}{%- endif -%}{%- endfor -%}{%- endfor -%}
 
 <header class="topbar">
   <button class="burger" id="nav-burger" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="side"><svg class="i"><use href="#i-menu"/></svg></button>
-  <a class="brand" href="/" aria-label="MagnifyData home"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/><path d="M7.5 12.5v-3M10.5 12.5v-5M13.5 12.5v-2"/></svg><span class="brand-name">MagnifyData</span></a>
+  <a class="brand" href="/" aria-label="MagnifyData home"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/><path d="M7.5 12.5v-3M10.5 12.5v-5M13.5 12.5v-2"/></svg><span class="brand-name">MagnifyData</span>{#-
+-#}</a>
+  {#
+#}
   <div class="gsearch" role="search">
     <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
     <input type="text" id="gsearch-input" placeholder="Search tables, columns, connections, terms..." aria-label="Search tables, columns, connections, terms" autocomplete="off">

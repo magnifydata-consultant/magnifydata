@@ -15,7 +15,8 @@ for arg in "$@"; do
     *) echo "Unknown option: $arg (use --local-ai)"; exit 2 ;;
   esac
 done
-command -v docker >/dev/null 2>&1 || { echo "Docker is not installed or not running. Install it, start it, then run this again."; exit 2; }
+command -v docker >/dev/null 2>&1 || { echo "Docker is not installed. Install it, start it, then run this again."; exit 2; }
+docker info >/dev/null 2>&1 || { echo "Docker is installed but not running, or your user may not use it. Start Docker (on macOS: open Docker Desktop and wait for \"Engine running\"), then run this again."; exit 2; }
 secret() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
 if [ ! -f .env.open ]; then
   umask 077

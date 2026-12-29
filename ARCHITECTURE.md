@@ -31,7 +31,7 @@ flowchart TB
     U[User's browser] --> UI[MagnifyData web application]
     UI --> APP[Application and intelligence services]
 
-    SRC[(External data sources<br/>PostgreSQL / MySQL)]
+    SRC[(External data sources<br/>your databases)]
     APP <-->|Read metadata and data| SRC
 
     APP --> META[(MagnifyData metadata database<br/>PostgreSQL + pgvector)]
@@ -179,10 +179,9 @@ of MagnifyData's analysis.
 
 Source connectors allow MagnifyData to inspect external databases.
 
-The current Open Source documentation identifies PostgreSQL and MySQL as
-the database connections verified against real servers. Connector
-availability can vary by release; check the release's `FEATURES.md`
-before relying on another connector.
+Databases have been tested to different depths. `CONNECTORS.md` lists
+what was checked for each one. Connector availability can vary by
+release, so check it before relying on a connector.
 
 MagnifyData uses source connections to discover metadata and, for
 supported workflows, read source data for profiling or query execution.

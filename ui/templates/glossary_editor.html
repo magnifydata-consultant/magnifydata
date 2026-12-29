@@ -3,8 +3,9 @@
 <div class="top">
   <div><h1>Business glossary</h1>
   <div class="sub">Your signed-off business terms. Add the words your people actually use as synonyms -- e.g. "salary"
-  for a pay rate, "people" for employees -- and questions using them are answered straight away (no re-run). Every
-  change is recorded with who and when.</div></div>
+  for a pay rate, "people" for employees -- and questions using them are answered straight away (no re-run). An
+  administrator's words count at once; words anyone else adds wait for an administrator to confirm. Every change is
+  recorded with who and when.</div></div>
 </div>
 {{ notice(message) }}
 {{ notice(error, 'error', 'Not done: ') }}
@@ -14,6 +15,26 @@
     <button type="submit">Search</button>{% if q %} <a href="/glossary-editor">show all</a>{% endif %}
   </form>
 </div>
+{% if suggested %}{# words people taught, waiting for an administrator #}
+<div class="panel">
+  <h2>Words people taught ({{ suggested|length }})</h2>
+  <div class="label">Words someone used for a term -- in Ask, after choosing what they meant, or here. {% if is_admin %}Confirm a word and questions using it are answered with that term for everyone.{% else %}An administrator confirms each one before it counts for everyone.{% endif %}</div>
+  <table class="table">
+    <tr><th>Their words</th><th>Mean</th><th>Taught by</th>{% if is_admin %}<th><span class="sr-only">Decide</span></th>{% endif %}</tr>
+    {% for s in suggested %}
+    <tr>
+      <td><strong>{{ s.word }}</strong>{% if s.question %}<br><span class="label">asked: {{ s.question }}</span>{% endif %}</td>
+      <td>{{ s.term }}{% if s.new_term %} <span class="badge badge-internal">new term</span>{% endif %}<br><span class="label">{{ s.links or 'not linked' }}</span></td>
+      <td class="label">{{ s.by }}, {{ s.at }}</td>
+      {% if is_admin %}<td><form method="post" action="/glossary-editor/suggested" style="display:inline;">
+        <input type="hidden" name="glossary_id" value="{{ s.glossary_id }}"><input type="hidden" name="word" value="{{ s.word }}">
+        <button type="submit" name="action" value="confirm">Confirm</button> <button type="submit" name="action" value="reject" class="pill-btn">Reject</button>
+      </form></td>{% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
 <div class="panel">
   <h2>Terms ({{ terms|length }})</h2>
   <table class="table">

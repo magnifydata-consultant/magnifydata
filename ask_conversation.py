@@ -113,20 +113,32 @@ def _record(tenant_id: str, person: str, question: str, understood_as: Optional[
         {"t": tenant_id, "p": person, "k": KEEP})
 
 
-def ask(tenant_id: str, question: str, role: str = "analyst", person: Optional[str] = None) -> Dict[str, Any]:
+def ask(tenant_id: str, question: str, role: str = "analyst", person: Optional[str] = None,
+        reading: Any = None) -> Dict[str, Any]:
     """One turn: rewrite with the person's earlier turns (when there are any), answer, remember. Without a person
-    (no one signed in) the question is answered on its own and nothing is remembered."""
+    (no one signed in) the question is answered on its own and nothing is remembered.
+    `reading` -- the reading chosen after Ask asked back; the question is asked again as it was
+    (the earlier turns already shaped it), so it is not rewritten a second time."""
     if not person:
-        return layer5_execution.run(tenant_id, None, question, role=role, person=person)
+        return _run(tenant_id, question, role, person, reading)
     turns = history(tenant_id, person)
-    rw = rewrite(tenant_id, question, turns) if turns else {"question": question, "changed": False, "note": None}
-    result = layer5_execution.run(tenant_id, None, rw["question"], role=role, person=person)
+    if reading:
+        rw = {"question": question, "changed": False, "note": None}
+    else:
+        rw = rewrite(tenant_id, question, turns) if turns else {"question": question, "changed": False, "note": None}
+    result = _run(tenant_id, rw["question"], role, person, reading)
     if rw["changed"]:
         result["understood_as"] = rw["question"]
     if rw["note"]:
         result["conversation_note"] = rw["note"]
     _record(tenant_id, person, question, rw["question"] if rw["changed"] else None, result)
     return result
+
+
+def _run(tenant_id: str, question: str, role: str, person: Optional[str], reading: Any) -> Dict[str, Any]:
+    if reading:     # only then: stand-ins of run() in older tests take no reading
+        return layer5_execution.run(tenant_id, None, question, role=role, person=person, reading=reading)
+    return layer5_execution.run(tenant_id, None, question, role=role, person=person)
 
 
 def outcome(turn: Dict[str, Any]) -> str:
@@ -138,4 +150,6 @@ def outcome(turn: Dict[str, Any]) -> str:
         return "Answered (ask again to see the answer)"
     if turn.get("status") == "blocked":
         return "Not answered"
+    if turn.get("status") == "ask_back":
+        return "Asked which reading you meant"
     return "Something went wrong"

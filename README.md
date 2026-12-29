@@ -8,7 +8,7 @@
 
 <br>
 
-[Website](https://www.magnifydata.net/) · [Getting Started](GETTING_STARTED.md) · [Features](FEATURES.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
+[Website](https://www.magnifydata.net/) · [Getting Started](GETTING_STARTED.md) · [Features](FEATURES.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [LinkedIn](https://www.linkedin.com/company/magnifydata/)
 
 </div>
 
@@ -21,6 +21,26 @@ MagnifyData is a self-hosted data intelligence application that helps you discov
 Connect supported databases, discover their structure, profile data, review relationships, build business context, define metrics and facts, and generate documentation from available metadata and evidence.
 
 MagnifyData brings these capabilities together in one application.
+
+## See it
+
+The data in these pictures is made up: a sample shop with customers, orders and payments. None of these pages needs AI.
+
+**Home: what needs your attention**
+
+<img src="images/home.png" width="900" alt="The Home page: 1 connection, 6 tables catalogued and 6 profiled, and a list of what needs attention, with 2 open data-quality issues and 5 relationships nobody has checked yet.">
+
+**Data quality: checks suggested from the data, then run**
+
+<img src="images/data_quality.png" width="900" alt="The Data quality page: 43 active rules, 41 passing and 2 failing, with bars showing how complete each of the six sample tables is.">
+
+**Relationships: declared keys, plus links the database never declared**
+
+<img src="images/relationships.png" width="900" alt="A list of five relationships: three foreign keys at 100% confidence and two inferred links at 60%, all marked as in use and not yet checked by a person.">
+
+**Profiling: empty values, distinct values and ranges for every column**
+
+<img src="images/profiling.png" width="900" alt="The Profiling page: for each column of the customers and order_items tables, the number of empty and distinct values, the minimum, maximum and mean, and the average length.">
 
 ## What you can do with MagnifyData
 
@@ -140,11 +160,11 @@ MagnifyData brings these capabilities together in one application.
 | Data processing | Python / DuckDB |
 | Frontend | HTML, CSS, JavaScript |
 | Deployment | Docker Compose |
-| Verified database sources | PostgreSQL and MySQL |
+| Database sources | Several, tested to different depths. See the [list of tested databases](CONNECTORS.md#which-databases-have-been-tested) |
 | Local data landing formats | Parquet, CSV, and Iceberg |
 | AI integrations | Supported local models or hosted providers using your own credentials |
 
-PostgreSQL and MySQL are the database connections identified as verified against real servers in the project documentation. Do not assume other database types, providers, or models are production-ready unless the exact release explicitly marks them as supported.
+Databases have been tested to different depths. The [list of tested databases](CONNECTORS.md#which-databases-have-been-tested) says what was checked for each one. Do not assume that a database, provider or model is production-ready unless the exact release explicitly marks it as supported.
 
 ## Installation
 
@@ -269,7 +289,7 @@ MagnifyData Open Source is a self-hosted application with one workspace and one 
 ### Included capabilities
 
 - One local workspace and single-user operation
-- Database discovery and catalog for verified sources
+- Database discovery and catalog
 - Web APIs (REST, JSON) as a source
 - Data profiling
 - Relationship discovery and review
@@ -338,6 +358,7 @@ For more information about MagnifyData, visit our website or contact the team.
 
 - **Website:** [https://www.magnifydata.net/](https://www.magnifydata.net/)
 - **Email:** [founder@magnifydata.net](mailto:founder@magnifydata.net)
+- **LinkedIn:** [Follow MagnifyData](https://www.linkedin.com/company/magnifydata/) for new releases and what we learn while building it
 
 ## Contributing
 

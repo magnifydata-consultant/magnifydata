@@ -17,7 +17,7 @@ This document describes the capabilities, limitations, and release status of Mag
 | User model | Single local user; sign-in disabled by default |
 | Metadata database | PostgreSQL |
 | Vector search support | pgvector |
-| Verified database sources | PostgreSQL and MySQL |
+| Database sources | Several, tested to different depths. See [Connectors](CONNECTORS.md#which-databases-have-been-tested) |
 | Local data landing | Parquet, CSV, and Iceberg |
 | AI | Supported local models or hosted providers using your own credentials |
 | Discovery and catalog | Included |
@@ -45,7 +45,7 @@ Included capabilities:
 - Identify schema changes through the available metadata.
 - Connect a web API (REST, JSON) and read its records like any other source.
 
-PostgreSQL and MySQL are the database connections identified as verified against real servers in the project documentation. Do not assume that other database types are production-ready unless the exact release explicitly marks them as supported.
+Databases have been tested to different depths. [Connectors](CONNECTORS.md#which-databases-have-been-tested) lists what was checked for each one. Do not assume that a database type is production-ready unless the exact release explicitly marks it as supported.
 
 ## 3. Profile data
 
@@ -119,6 +119,8 @@ Documented limitations include:
 - Fact-based answers do not provide arbitrary row-level listings or filters.
 - By default, answers come from verified facts and Ask writes no SQL against your data. If you allow live SQL for the workspace, Ask can join related tables. It declines a question when a join would count a total more than once.
 - Profile and analytical facts are refreshed when the relevant profiling or extraction work is run again; they are not generally refreshed on demand.
+- When live SQL is allowed and a question can be read in two close ways, Ask shows both readings and lets you choose instead of guessing. You can then have it remember what those words mean.
+- When live SQL is allowed, a name in the question that is a value in another table ("How many orders came from Norway?") can bring that table in. This uses only profiled value lists, only where the workspace lets AI see sample values, and never personal data.
 - Ask remembers your last five questions for follow-ups, until you start a new chat. It does not keep the answers' values.
 - Document RAG and automated answer-quality evaluation are not included.
 
@@ -229,7 +231,7 @@ The Open Source edition is designed for one local user and one workspace. It sho
 
 ## 13. Supported source and feature status
 
-The project references PostgreSQL and MySQL as verified database sources. Local file landing supports Parquet, CSV, and Iceberg.
+Databases have been tested to different depths; see [Connectors](CONNECTORS.md#which-databases-have-been-tested). Local file landing supports Parquet, CSV, and Iceberg.
 
 For every other connector or optional integration, check the status displayed by the application and the documentation included in the exact release. A connector appearing in code or in a selection list does not by itself establish that it has been verified.
 

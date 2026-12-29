@@ -17,7 +17,12 @@ function New-Secret([int]$bytes) {
 }
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Write-Host 'Docker is not installed or not running. Install Docker Desktop, start it, then run this again.'
+    Write-Host 'Docker is not installed. Install Docker Desktop, start it, then run this again.'
+    exit 2
+}
+& cmd /c 'docker info >nul 2>&1'     # through cmd: Windows PowerShell stops on a program's error text
+if ($LASTEXITCODE -ne 0) {
+    Write-Host 'Docker Desktop is installed but not running. Open it, wait until it says "Engine running", then run this again.'
     exit 2
 }
 if (-not (Test-Path '.env.open')) {

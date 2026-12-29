@@ -243,9 +243,12 @@ def _confirmed_glossary_for_table(tenant_id: str, table_id: str) -> Dict[Optiona
     related_column_name are legacy and unused by answering."""
     rows = database.fetch_all(
         """
-        SELECT g.glossary_id, g.term, g.definition, g.synonyms, m.column_name
+        SELECT g.glossary_id, g.term, g.definition, g.synonyms,
+               -- DECISIONS.md #688: a term linked to the table's KEY (a count of its rows) belongs to the TABLE's text
+               CASE WHEN k.is_primary_key IS TRUE THEN NULL ELSE m.column_name END AS column_name
         FROM glossary_term_mapping m
         JOIN business_glossary g ON g.glossary_id = m.glossary_id
+        LEFT JOIN column_metadata k ON k.table_id = m.table_id AND k.column_name = m.column_name
         WHERE m.table_id = :table_id AND g.tenant_id = :tid
           AND g.active_flag = TRUE AND g.is_reviewed = TRUE
           AND m.status = 'confirmed'  -- DECISIONS.md #197: the LINK must be confirmed too

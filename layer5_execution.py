@@ -51,6 +51,7 @@ V1 SCOPE, stated plainly rather than silently limited:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import json
 import logging
@@ -160,15 +161,22 @@ def _drop_stray_tail(sql_text: str) -> str:
     import re
     import sqlglot
     from sqlglot.tokens import TokenType
-    m = re.match(r"^(.*\S)\s+(\S+)\s*$", sql_text or "", re.S)
-    if not m or not re.fullmatch(r"[^\s(),;'\"`=<>*+\-/.%|]+", m.group(2)):   # a word: no SQL punctuation
-        return sql_text
 
     def reads(s: str) -> bool:
         try:
             return len([x for x in sqlglot.parse(s, read="duckdb") if x is not None]) == 1
         except Exception:  # noqa: BLE001
             return False
+    # letters of another script GLUED to the last word ("FROM encountersสล็อตออนไลน์") -- beyond the
+    # Latin letters (U+024F), so an accented name ("café") is never touched; dropped only when the query reads without
+    glued = re.match(r"^(.*[A-Za-z0-9_\"`\]])([^\x00-\u024f\s]+)\s*$", sql_text or "", re.S)
+    if glued and "'" not in glued.group(2) and reads(glued.group(1)) and \
+            glued.group(1).count("'") % 2 == 0:              # not inside a quoted string
+        logger.info("Layer 5 #698: letters of another script glued after the query dropped")
+        return glued.group(1)
+    m = re.match(r"^(.*\S)\s+(\S+)\s*$", sql_text or "", re.S)
+    if not m or not re.fullmatch(r"[^\s(),;'\"`=<>*+\-/.%|]+", m.group(2)):   # a word: no SQL punctuation
+        return sql_text
     if reads(sql_text) or not reads(m.group(1)):
         return sql_text
     try:
@@ -527,14 +535,30 @@ def log_execution_to_audit(tenant_id: str, question: str, table_id: Optional[str
 # Main entry point
 # ---------------------------------------------------------------------------
 def run(tenant_id: str, connection_id: Optional[str], question: str, role: str = "analyst",
-        person: Optional[str] = None) -> Dict[str, Any]:
+        person: Optional[str] = None, reading: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """`person` -- who is asking (their email or user id); with `role`, it decides what classified
-    data they may see (classified_access). Without a person, nothing classified is ever cleared."""
+    data they may see (classified_access). Without a person, nothing classified is ever cleared.
+    `reading` -- the reading the person chose when Ask asked back ({"prefer": [...], "avoid": [...]})."""
     import classified_access
-    with classified_access.asking(tenant_id, person):
+    chosen = _clean_reading(reading)
+    with classified_access.asking(tenant_id, person), \
+            (layer3_retrieval.reading(chosen) if chosen else contextlib.nullcontext()):
         result = _run(tenant_id, connection_id, question, role)
     pass  # (full-version code removed in the open edition)
     return result
+
+
+def _clean_reading(reading: Any) -> Optional[Dict[str, List[str]]]:
+    """a chosen reading as sent back by the page (a dict or its JSON) -- only lists of table ids are kept."""
+    if isinstance(reading, str):
+        try:
+            reading = json.loads(reading)
+        except ValueError:
+            return None
+    if not isinstance(reading, dict):
+        return None
+    out = {k: [str(x) for x in reading.get(k) or [] if isinstance(x, str)][:10] for k in ("prefer", "avoid")}
+    return out if out["prefer"] or out["avoid"] else None
 
 
 def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str = "analyst") -> Dict[str, Any]:
@@ -583,6 +607,14 @@ def _run(tenant_id: str, connection_id: Optional[str], question: str, role: str 
         total_ms = int((time.time() - start) * 1000)
         log_execution_to_audit(tenant_id, question, None, None, None, None, "success", total_ms)
         return {"status": "success", "mode": "fact_bypass", "fact": assembled["fact"], "total_time_ms": total_ms}
+
+    if assembled["mode"] == "ask_back":
+        # two readings nearly as good -- Ask asks which is meant instead of guessing
+        total_ms = int((time.time() - start) * 1000)
+        log_execution_to_audit(tenant_id, question, None, None, None, None, "blocked", total_ms,
+                               error_detail="asked back: two readings were close")
+        return {"status": "ask_back", "mode": "ask_back", "reason": assembled.get("reason"),
+                "choices": assembled.get("choices") or [], "total_time_ms": total_ms}
 
     if assembled["mode"] in ("declined", "no_confident_match"):
         # real, PRE-EXISTING gap found while wiring the new

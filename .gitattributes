@@ -1,0 +1,7 @@
+# The container runs these files on Linux: keep Linux line endings, also when the repository is cloned on Windows.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
+requirements*.txt text eol=lf
+*.png binary

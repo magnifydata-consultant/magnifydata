@@ -37,11 +37,19 @@ PostgreSQL and MySQL are the confirmed live database sources for the
 Open Source edition's Data Explorer. The Explorer opens a read-only
 session against these sources and applies a query timeout.
 
-Other database types may appear in the connection interface with a
-Preview or Not available yet status. Do not assume that a driver being
-present or a connection form being visible means that the connector is
-production-ready. In particular, production support for SQL Server and
-Oracle is not guaranteed by this release documentation.
+### Which databases have been tested
+
+| Database | What has been tested |
+|---|---|
+| PostgreSQL, MySQL | Connecting, listing tables and columns, and profiling, on real servers |
+| SQL Server, Oracle | Connecting and listing tables, on test servers. Profiling has not been tested |
+| MariaDB, TiDB, TimescaleDB, Citus, YugabyteDB | Connecting, on test servers |
+| Snowflake | Tested with an emulator only, not with a real account |
+| Databricks, Microsoft Fabric | Not tested with a real account |
+
+The connection screen may show a more careful status than this table. For
+any database, test your own connection and check the results before you
+rely on them.
 
 ## 2. Add a database connection
 

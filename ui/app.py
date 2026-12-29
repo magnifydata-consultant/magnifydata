@@ -2428,8 +2428,11 @@ def ask_api():
         _asker = auth.current_user() or {}
         # (N6): asked as a turn of the person's conversation -- a follow-up is rewritten first
         import ask_conversation
+        # the reading the person chose when Ask asked back ("I can read this two ways")
         result = ask_conversation.ask(tid, question, role=_asker.get("role") or "analyst",
-                                      person=_asker.get("email") or _asker.get("user_id"))
+                                      person=_asker.get("email") or _asker.get("user_id"),
+                                      reading=payload.get("reading") if isinstance(payload.get("reading"), dict)
+                                      else None)
     except Exception as exc:  # noqa: BLE001 -- a chat turn must always get a structured reply, never a 500 page
         import public_errors
         result = {"status": "failure", "error": public_errors.public_message(
@@ -4494,22 +4497,83 @@ def glossary_editor_page():
     q = (request.args.get("q") or "").strip() or None
     conns = database.fetch_all("SELECT connection_id, connection_name FROM connection_metadata WHERE tenant_id = :t "
                                "AND active_flag = TRUE ORDER BY connection_name", {"t": tid})
+    import ask_teach
     return render_template("glossary_editor.html", active="glossary_editor", page_title="Business glossary",
                            tenant=get_active_tenant(), terms=glossary_edit.list_terms(tid, q), q=q or "",
+                           suggested=ask_teach.pending(tid),
                            connections=conns, message=request.args.get("message"), error=request.args.get("error"))
 
 
 @app.route("/glossary-editor/<glossary_id>", methods=["POST"])
 def glossary_editor_edit(glossary_id):
     import glossary_edit
+    import ask_teach
     tid = get_active_tenant()["tenant_id"]
+    actor = get_active_actor()
+    synonyms = request.form.get("synonyms")
+    suggested = []
     try:
-        r = glossary_edit.edit_term(tid, glossary_id, get_active_actor(), definition=request.form.get("definition"),
-                                    synonyms=request.form.get("synonyms"))
+        # (decision b): words someone who is not an administrator ADDS are suggestions an
+        # administrator confirms; an administrator's own work at once
+        if synonyms is not None and not ask_teach._is_admin(actor):
+            cur = database.fetch_one("SELECT synonyms FROM business_glossary WHERE glossary_id = :g AND tenant_id = :t",
+                                     {"g": glossary_id, "t": tid}) or {}
+            have = glossary_edit._clean_synonyms(cur.get("synonyms"))
+            new = glossary_edit._clean_synonyms(synonyms)
+            for w in [w for w in new if w not in have]:
+                if ask_teach.teach(tid, actor, w, glossary_id=glossary_id)["done"] == "suggested":
+                    suggested.append(w)
+            synonyms = ", ".join([w for w in new if w in have])
+        r = glossary_edit.edit_term(tid, glossary_id, actor, definition=request.form.get("definition"),
+                                    synonyms=synonyms)
     except ValueError as exc:
         return redirect(url_for("glossary_editor_page", error=str(exc), q=request.args.get("q") or None))
-    return redirect(url_for("glossary_editor_page", q=request.args.get("q") or None,
-                            message=(f"Saved '{r['term']}'." if r["changed"] else f"No change to '{r['term']}'.")))
+    msg = f"Saved '{r['term']}'." if r["changed"] else f"No change to '{r['term']}'."
+    if suggested:
+        msg = (f"Saved. Your word{'s' if len(suggested) > 1 else ''} ({', '.join(suggested)}) "
+               f"{'wait' if len(suggested) > 1 else 'waits'} for an administrator to confirm.")
+    return redirect(url_for("glossary_editor_page", q=request.args.get("q") or None, message=msg))
+
+
+@app.route("/glossary-editor/suggested", methods=["POST"])
+@auth.admin_required
+def glossary_editor_suggested():
+    """an administrator confirms or rejects a word someone taught."""
+    import ask_teach
+    tid = get_active_tenant()["tenant_id"]
+    f = request.form
+    try:
+        r = ask_teach.decide(tid, get_active_actor(), f.get("glossary_id") or "", f.get("word") or "",
+                             f.get("action") == "confirm")
+    except (ValueError, PermissionError) as exc:
+        return redirect(url_for("glossary_editor_page", error=str(exc)))
+    return redirect(url_for("glossary_editor_page", message=(
+        f"'{r['word']}' now means '{r['term']}' for everyone." if r["done"] == "confirmed"
+        else f"'{r['word']}' was not added to '{r['term']}'.")))
+
+
+@app.route("/ask/teach", methods=["POST"])
+def ask_teach_api():
+    """after choosing a reading, the person teaches Ask that their words mean it."""
+    import ask_teach
+    tid = get_active_tenant()["tenant_id"]
+    p = request.get_json(silent=True)
+    if not isinstance(p, dict):
+        return Response("The request body must be a JSON object.", status=400, mimetype="text/plain")
+    actor = (auth.current_user() or {}).get("email")
+    try:
+        r = ask_teach.teach(tid, actor, p.get("phrase"), table_id=p.get("table_id") or None,
+                            column_name=p.get("column_name") or None, question=p.get("question"))
+    except ValueError as exc:
+        return jsonify({"status": "failure", "error": str(exc)}), 400
+    except Exception as exc:  # noqa: BLE001
+        import public_errors
+        return jsonify({"status": "failure", "error": public_errors.public_message(
+            "Something went wrong while remembering that, so it was not kept.", exc)}), 500
+    said = {"added": f"Remembered: these words now mean '{r['term']}' for everyone.",
+            "suggested": f"Thanks -- an administrator confirms it, then these words mean '{r['term']}' for everyone.",
+            "known": f"Already known: these words mean '{r['term']}'."}[r["done"]]
+    return jsonify({"status": "success", "done": r["done"], "message": said})
 
 
 @app.route("/glossary-editor/add", methods=["POST"])
@@ -4720,6 +4784,9 @@ def mock_page(feature_name):
         return render_template(_DOC_MOCK_TEMPLATES[feature_name], active="", page_title=feature_name)
     description = _MOCK_DESCRIPTIONS.get(feature_name, "This feature isn't built yet.")
     return render_template("mock.html", active="", page_title=feature_name, feature_name=feature_name, description=description)
+
+
+pass  # (full-version code removed in the open edition)
 
 
 if __name__ == "__main__":

@@ -58,13 +58,15 @@ of its own open items, not silently presented as the only valid tuning.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
 import re
 import time
 import urllib.request
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import credential_security
 import chat_llm
@@ -88,6 +90,8 @@ EMBED_PRICE_PER_1M = {"text-embedding-3-small": 0.02, "text-embedding-3-large": 
 # a different value used as an INPUT to TRUST_WEIGHT below, not this weight itself).
 SEMANTIC_WEIGHT = 0.5
 EXACT_MATCH_BOOST = 0.3   # additive, on top of the weighted composite, when a glossary term literally matches
+ASK_BACK_MARGIN = 0.03    # two plans reading different tables this close -> ask which is meant
+TERM_PLAN_BOOST = 0.05   # a part's signed-off term's table fits this much better than the part's best
 # (first part): when the SQL path chooses its ONE table, a literal glossary hit is a TIE-BREAKER,
 # not an override. 0.05 = a 0.1 difference in similarity (SEMANTIC_WEIGHT 0.5): the business's word decides between
 # tables that are about equally relevant, and no longer outranks a clearly better match. Since the glossary's
@@ -255,11 +259,15 @@ def fetch_glossary_terms(tenant_id: str, connection_id: Optional[str] = None) ->
     need for a second embedding call just for exact matching)."""
     return database.fetch_all(
         """
-        SELECT g.term, g.synonyms, g.definition, m.table_id, m.column_name
+        SELECT g.term, g.synonyms, g.definition, m.table_id,
+               -- DECISIONS.md #688: a term linked to the table's KEY (a count of its rows: "Patients") names the
+               -- TABLE -- linked to patients.id it sent every "female patients" to the id column
+               CASE WHEN k.is_primary_key IS TRUE THEN NULL ELSE m.column_name END AS column_name
         FROM business_glossary g
         JOIN glossary_term_mapping m ON m.glossary_id = g.glossary_id
         JOIN table_metadata t ON t.table_id = m.table_id
         JOIN connection_metadata c ON c.connection_id = t.connection_id AND c.active_flag = TRUE
+        LEFT JOIN column_metadata k ON k.table_id = m.table_id AND k.column_name = m.column_name
         WHERE g.tenant_id = :tid AND g.active_flag = TRUE AND (:cid IS NULL OR t.connection_id = :cid)
           AND m.status = 'confirmed'  -- DECISIONS.md #197: pending/rejected links never steer retrieval
         """,
@@ -267,15 +275,24 @@ def fetch_glossary_terms(tenant_id: str, connection_id: Optional[str] = None) ->
     )
 
 
-def match_glossary_terms(text: str, terms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Literal, case-insensitive substring match -- a real hit is a
-    near-deterministic signal, so this is deliberately simple and
-    NOT fuzzy; a fuzzy match belongs in the semantic channel, not here."""
-    text_l = text.lower()
+def _word_in(word: str, text_l: str) -> bool:
+    """a WHOLE word or phrase (its plural too: 'payers', 'males') -- never inside another word
+    ('pay' in 'payer', 'plan' in 'explanation')."""
+    return re.search(r"(?<!\w)" + re.escape(word.lower()) + r"(?:s|es)?(?!\w)", text_l) is not None
+
+
+def match_glossary_terms(text: str, terms: List[Dict[str, Any]], broad: Optional[set] = None) -> List[Dict[str, Any]]:
+    """Literal, case-insensitive match of a term or one of its synonyms -- a real hit is a near-deterministic signal
+    so this is deliberately simple and NOT fuzzy; a fuzzy match belongs in the semantic channel, not here.
+    whole words only, and a BROAD one-word synonym (`broad` = {(term lower, word lower)}) is
+    not the business's exact word -- on Synthea "pay" matched every "payer" and "cost" every "medication cost"."""
+    text_l = (text or "").lower()
     matches = []
     for t in terms:
+        key = (t.get("term") or "").strip().lower()
         candidates = [t["term"]] + [s.strip() for s in (t.get("synonyms") or "").split(",") if s.strip()]
-        if any(c.lower() in text_l for c in candidates if c):
+        if any(_word_in(c, text_l) for c in candidates
+               if c and (key, c.strip().lower()) not in (broad or ())):
             matches.append(t)
     return matches
 
@@ -615,6 +632,261 @@ def _table_entries(tenant_id: str, table_ids: List[str]) -> Dict[str, Dict[str, 
                 "AND table_id = ANY(:i)", {"t": tenant_id, "i": list(table_ids)})}
 
 
+# a reading needs a column that really fits its part. Measured on Synthea: the readings meant
+# (s09: payer coverage 0.648, covered encounters 0.492) against the noise the Reporting layer gave (Npi 0.13, a
+# satisfaction score's Race / Gender 0.26, an allergy's encounter 0.43)
+ASK_BACK_MIN_COLUMN = 0.45
+
+_READING: "contextvars.ContextVar[Optional[Dict[str, List[str]]]]" = contextvars.ContextVar("ask_reading", default=None)
+
+
+@contextlib.contextmanager
+def reading(chosen: Optional[Dict[str, List[str]]]):
+    """the reading a person chose after Ask asked back -- {"prefer": [table ids], "avoid": [...]}
+    -- applies to the questions answered inside this block."""
+    token = _READING.set(chosen or None)
+    try:
+        yield
+    finally:
+        _READING.reset(token)
+
+
+def _business_names(tenant_id: str, table_ids: List[str]) -> Dict[str, str]:
+    return {r["table_id"]: (r["business_name"] or r["table_name"].replace("_", " ")) for r in database.fetch_all(
+        "SELECT t.table_id, t.table_name, s.business_name FROM table_metadata t LEFT JOIN semantic_table_metadata s ON "
+        "s.table_id = t.table_id WHERE t.tenant_id = :t AND t.table_id = ANY(:i)", {"t": tenant_id, "i": list(table_ids)})}
+
+
+def _column_words(tenant_id: str, table_id: str, column_name: str) -> str:
+    r = database.fetch_one("SELECT business_name FROM semantic_column_metadata WHERE table_id = :t AND column_name = :c",
+                           {"t": table_id, "c": column_name})
+    return (r and r.get("business_name")) or column_name.replace("_", " ")
+
+
+def _term_settles(slot: Dict[str, Any], a: str, b: str) -> bool:
+    """A signed-off term in the part points to ONE of the two readings' tables -- and the part's terms name no other
+    table. Words for two tables ("payers" and "encounters" in s09 on Synthea) settle nothing, also when one of them
+    names a source table whose Reporting copy is the other reading (Payers against wide_encounter)."""
+    terms = set(slot.get("term_tables") or [])
+    return len(terms) == 1 and len(terms & {a, b}) == 1
+
+
+def ask_back(tenant_id: str, connection_id: Optional[str], slot_results: List[Dict[str, Any]],
+             vectors: Dict[str, List[float]], glossary_matches: List[Dict[str, Any]], p: Dict[str, Any]
+             ) -> Optional[Dict[str, Any]]:
+    """when the best plan's runner-up reads different tables, scores within ASK_BACK_MARGIN, and no signed-off
+    term in the parts where they differ settles it -> the two readings in business words (else None)."""
+    ru = p.get("runner_up")
+    if not ru or _READING.get() is not None or p["score"] - ru["score"] > ASK_BACK_MARGIN:
+        return None
+    parts = [i for i, (a, b) in enumerate(zip(p["tables"], ru["tables"])) if a != b]
+    if not parts or any(_term_settles(slot_results[i], p["tables"][i], ru["tables"][i]) for i in parts):
+        return None
+    for i in parts:          # each reading needs a column that really fits this part (else it is no reading)
+        fit = best_column_by_table(tenant_id, connection_id, vectors[slot_results[i]["slot_text"]],
+                                   [p["tables"][i], ru["tables"][i]])
+        if min(fit.get(p["tables"][i], 0.0), fit.get(ru["tables"][i], 0.0)) < ASK_BACK_MIN_COLUMN:
+            return None
+    names = _business_names(tenant_id, [t for i in parts for t in (p["tables"][i], ru["tables"][i])])
+    choices, said = [], []
+    for plan_tables, other in ((p["tables"], ru["tables"]), (ru["tables"], p["tables"])):
+        words, teach, cols = [], None, []
+        for i in parts:
+            tid = plan_tables[i]
+            best = score_columns(tenant_id, connection_id, vectors[slot_results[i]["slot_text"]], glossary_matches,
+                                 table_ids=[tid], limit=1)
+            what = _column_words(tenant_id, tid, best[0]["column_name"]) if best else None
+            cols.append((what or "").strip().lower())
+            words.append(f"{what} in {names.get(tid, 'another table')}" if what else names.get(tid, "another table"))
+            if len(parts) == 1:          # what a person may teach -- these words mean this column
+                teach = {"phrase": slot_results[i]["slot_text"], "table_id": tid,
+                         "column_name": best[0]["column_name"] if best else None}
+        said.append(cols)
+        prefer = sorted({plan_tables[i] for i in parts})
+        choices.append({"words": "; ".join(words), "teach": teach,
+                        "reading": {"prefer": prefer, "avoid": sorted({other[i] for i in parts} - set(prefer))}})
+    if choices[0]["words"] == choices[1]["words"] or (all(said[0]) and said[0] == said[1]):
+        return None    # the same words -- or the same column words in two tables (Race in dim_patient and in
+        #                wide_claim on Synthea's Reporting layer: the same data) -- would not help anyone choose
+    return {"mode": "ask_back", "choices": choices,
+            "reason": "I can read this question two ways. Which do you mean?"}
+
+
+def single_reading(tenant_id: str, connection_id: Optional[str], slot: Dict[str, Any], vector: List[float],
+                   glossary_matches: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """for a ONE-PART question (s09 on Synthea is one): the table chosen as before (the part's best table by its
+    description) stays, unless (a) a reading was chosen -> its table first, the avoided one dropped
+    ({"table": entry, "columns": [...]}), or (b) two readings -> the ask-back result: another of the part's candidate
+    tables fits within ASK_BACK_MARGIN of it, or fits BETTER (the descriptions pick one table, the columns another --
+    s09: Payers by description, the Encounters' payer coverage by column), each scored by the better of its best
+    column and its own match as the whole-question plan scores them, and no signed-off term settles it.
+    None: nothing changes."""
+    import ask_plan
+    tables = slot.get("tables") or []
+    if not tables:
+        return None
+    chosen = _READING.get()
+    if chosen:
+        avoid, prefer = set(chosen.get("avoid") or []), [t for t in chosen.get("prefer") or []]
+        keep = [t for t in tables if t["table_id"] not in avoid] or tables
+        pick = next((t for p in prefer for t in keep if t["table_id"] == p), None)
+        if pick is None:
+            extra = _table_entries(tenant_id, [p for p in prefer if p not in {t["table_id"] for t in keep}][:1])
+            pick = next(iter(extra.values()), None)
+        if pick is None or pick["table_id"] == tables[0]["table_id"]:
+            return None
+        return {"table": pick, "columns": score_columns(tenant_id, connection_id, vector, glossary_matches,
+                                                        table_ids=[pick["table_id"]])}
+    cand = [t["table_id"] for t in tables[:ask_plan.MAX_PER_PART]]
+    best = best_column_by_table(tenant_id, connection_id, vector, cand)
+    own = {t["table_id"]: float(t.get("similarity") or 0.0) for t in tables}
+    fit = {t: max(best.get(t, 0.0), own.get(t, 0.0)) for t in cand}
+    top = tables[0]["table_id"]
+    others = sorted(((v, t) for t, v in fit.items() if t != top), reverse=True)
+    if not others or fit[top] < ask_plan.MIN_FIT or others[0][0] < ask_plan.MIN_FIT \
+            or fit[top] - others[0][0] > ASK_BACK_MARGIN:
+        return None
+    if _term_settles(slot, top, others[0][1]):
+        return None
+    return ask_back(tenant_id, connection_id, [slot], {slot["slot_text"]: vector}, glossary_matches,
+                    {"tables": [top], "score": 0.0, "runner_up": {"tables": [others[0][1]], "score": 0.0}})
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# a second table hidden in a VALUE or a CONDITION. A question split into ONE part names one table
+# outright; "How many encounters did Medicare pay for?" also needs the payers table ("Medicare" is a payer's name), and
+# "... encounters that had at least one procedure?" the procedures table. Each becomes a part of its own (a filter),
+# so the whole-question plan joins the two -- before, the model rightly said no column fitted, and declined.
+# ---------------------------------------------------------------------------------------------------------------------
+HINT_MIN_CHARS = 4          # a value shorter than this ("MA", "F") is a code, not a name a person types
+MAX_HIDDEN_PARTS = 2
+_CONDITION = re.compile(r"\b(?:had|has|have|having|with|without)\s+(?:at\s+least\s+one|one\s+or\s+more|any|an?|no)\s+"
+                        r"([A-Za-z][A-Za-z\- ]*)")
+
+
+def _one(word: str) -> str:
+    """One of it: 'procedures' -> 'procedure', 'allergies' -> 'allergy' (a plain rule; names are compared both ways)."""
+    w = word.strip().lower().replace("_", " ")
+    if w.endswith("ies"):
+        return w[:-3] + "y"
+    return w[:-1] if w.endswith("s") and not w.endswith("ss") else w
+
+
+def value_hints(question: str, values: List[Tuple[str, str, List[Any]]]) -> List[Tuple[str, str, str]]:
+    """(table, column, value) for each profiled value the question names. Only a name-shaped value counts -- capitals
+    and small letters, 4 characters or more ("Medicare", "Worcester County"), never a code ("F", "NO_INSURANCE",
+    "emergency"), an id or a number -- and only as the person wrote it, a whole word. A value of two tables settles
+    nothing."""
+    found: Dict[str, set] = {}
+    where: Dict[Tuple[str, str], Tuple[str, str, str]] = {}
+    for table_id, column, vals in values:
+        for v in vals or []:
+            s = str(v).strip()
+            if len(s) < HINT_MIN_CHARS or not re.search(r"[A-Z]", s) or not re.search(r"[a-z]", s):
+                continue
+            if re.search(r"(?<!\w)" + re.escape(s) + r"(?!\w)", question):
+                found.setdefault(s, set()).add(table_id)
+                where[(s, table_id)] = (table_id, column, s)
+    out = []
+    for s, tables in found.items():
+        if len(tables) == 1 and not any(s != o and s in o for o in found):     # inside a longer value: that one counts
+            out.append(where[(s, next(iter(tables)))])
+    return out
+
+
+def condition_hints(question: str, tables: Dict[str, List[str]]) -> List[Tuple[str, str]]:
+    """(table, the words) for each "had / has / with / without at least one / any / a / no X" whose X names exactly one
+    table (its name or business name, one or many of it)."""
+    names = {tid: {_one(n) for n in ns if n} for tid, ns in tables.items()}
+    out = []
+    for m in _CONDITION.finditer(question):
+        words = m.group(1).split()
+        for k in (3, 2, 1):
+            if len(words) < k:
+                continue
+            phrase = " ".join(words[:k])
+            hit = [tid for tid, ns in names.items() if _one(phrase) in ns]
+            if len(hit) == 1:
+                out.append((hit[0], phrase))
+                break
+    return out
+
+
+def _hint_values(tenant_id: str, connection_id: Optional[str]) -> List[Tuple[str, str, List[Any]]]:
+    """The latest profiled value list of each column Ask may use -- only where the workspace lets the AI see sample
+    values, and never a column holding personal data."""
+    if not governance.llm_call_allowed(tenant_id, requires_samples=True):
+        return []
+    rows = database.fetch_all(
+        f"""
+        SELECT DISTINCT ON (p.table_id, p.column_name) p.table_id, p.column_name, p.attribute_value
+        FROM profiling_results p
+        JOIN governed_context_column gc ON gc.table_id = p.table_id AND gc.column_name = p.column_name
+        JOIN table_metadata t ON t.table_id = p.table_id
+        JOIN connection_metadata c ON c.connection_id = t.connection_id AND c.active_flag = TRUE
+        LEFT JOIN semantic_column_metadata s ON s.table_id = p.table_id AND s.column_name = p.column_name
+        WHERE gc.tenant_id = :tid AND (:cid IS NULL OR t.connection_id = :cid) AND gc.ai_eligible = TRUE
+          AND p.attribute_id = 'distinct_values' AND s.pii_category IS NULL
+          {_reporting_filter(tenant_id)}
+        ORDER BY p.table_id, p.column_name, p.profiled_at DESC
+        """, {"tid": tenant_id, "cid": connection_id})
+    out = []
+    for r in rows:
+        try:
+            vals = json.loads(r["attribute_value"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(vals, list):
+            out.append((r["table_id"], r["column_name"], vals))
+    return out
+
+
+def _hint_tables(tenant_id: str, connection_id: Optional[str]) -> Dict[str, List[str]]:
+    """The tables Ask may be offered: {table id: [its name, its business name]}."""
+    rows = database.fetch_all(
+        f"""
+        SELECT gc.table_id, t.table_name, s.business_name
+        FROM governed_context_table gc
+        JOIN table_metadata t ON t.table_id = gc.table_id
+        JOIN connection_metadata c ON c.connection_id = t.connection_id AND c.active_flag = TRUE
+        LEFT JOIN semantic_table_metadata s ON s.table_id = gc.table_id
+        WHERE gc.tenant_id = :tid AND (:cid IS NULL OR t.connection_id = :cid) AND gc.ai_eligible = TRUE
+          AND gc.embedding_vector IS NOT NULL
+          {_reporting_filter(tenant_id)}
+        """, {"tid": tenant_id, "cid": connection_id})
+    return {r["table_id"]: [r["table_name"], r["business_name"] or r["table_name"].replace("_", " ")] for r in rows}
+
+
+def hidden_parts(tenant_id: str, connection_id: Optional[str], question: str, tops: set,
+                 parts: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """The extra parts of a question: [{"slot_type": "filter", "text": ..., "table_id": ..., "why": ...}] -- never a
+    table a part already leads with (`tops`), never a value the split already made a part of (`parts`: the parts' words
+    when there are several), at most MAX_HIDDEN_PARTS."""
+    tables = _hint_tables(tenant_id, connection_id)
+    out: List[Dict[str, Any]] = []
+    seen = set(tops)
+    for tid, column, value in value_hints(question, _hint_values(tenant_id, connection_id)):
+        if tid in seen or tid not in tables or any(value in p for p in parts or []):
+            continue
+        seen.add(tid)
+        out.append({"slot_type": "filter", "table_id": tid, "why": f"'{value}' is a value of it",
+                    "text": f"{tables[tid][-1]} {_column_words(tenant_id, tid, column)} {value}"})
+    for tid, words in condition_hints(question, tables):
+        if tid in seen:
+            continue
+        seen.add(tid)
+        out.append({"slot_type": "filter", "table_id": tid, "why": f"'{words}' names it", "text": tables[tid][-1]})
+    return out[:MAX_HIDDEN_PARTS]
+
+
+def leave_to_hidden_parts(slot: Dict[str, Any], hidden: set) -> Dict[str, Any]:
+    """The question's main part leaves a hidden part's table to that part (else the plan, which prefers the fewest
+    tables, puts everything on the payers table) -- never leaving it with no table."""
+    kept = [t for t in slot.get("tables") or [] if t["table_id"] not in hidden]
+    return {**slot, "tables": kept or slot.get("tables") or [],
+            "term_tables": [t for t in slot.get("term_tables") or [] if t not in hidden]}
+
+
 def plan_slots(tenant_id: str, connection_id: Optional[str], slot_results: List[Dict[str, Any]],
                vectors: Dict[str, List[float]], glossary_matches: List[Dict[str, Any]]) -> Dict[str, Any]:
     """J1 + J2: each part's candidate tables (its own top tables), each scored by the better of its best column and
@@ -630,16 +902,34 @@ def plan_slots(tenant_id: str, connection_id: Optional[str], slot_results: List[
         # column elsewhere never pulls a table in: on Synthea the providers table's stored counter "encounters" and
         # the encounters table's payer-ID column matched "number of encounters" / "payer" best, and answered wrongly
         cand = [t["table_id"] for t in (s.get("tables") or [])[:ask_plan.MAX_PER_PART]]
+        # a signed-off term matched in this part brings its table in -- on Synthea "by payer" was
+        # planned through payer_transitions while the vocabulary said "Payer = payers.name", and the AI declined
+        term_tables = [t for t in dict.fromkeys(s.get("term_tables") or []) if t]
+        cand += [t for t in term_tables if t not in cand]
         best = best_column_by_table(tenant_id, connection_id, vec, cand)
         # the table's own match counts too: "how many encounters" is about the encounters table, not about a
         # column called "encounters" somewhere else
         own = {t["table_id"]: float(t.get("similarity") or 0.0) for t in (s.get("tables") or [])}
-        fits.append({t: max(best.get(t, 0.0), own.get(t, 0.0)) for t in cand if t in best or t in own})
+        f = {t: max(best.get(t, 0.0), own.get(t, 0.0)) for t in cand if t in best or t in own or t in term_tables}
+        top = max(f.values() or [0.0])
+        for t in term_tables:               # the business's word decides, a little ahead of description alone
+            f[t] = min(1.0, max(f.get(t, 0.0), top) + TERM_PLAN_BOOST)
+        chosen = _READING.get()             # the reading the person chose decides, as a signed-off term does
+        if chosen:
+            kept = {t: v for t, v in f.items() if t not in set(chosen.get("avoid") or [])}
+            f = kept or f
+            for t in chosen.get("prefer") or []:
+                if t in f:
+                    f[t] = min(1.0, max(f.values()) + TERM_PLAN_BOOST)
+        fits.append(f)
         every += cand
     conn_of, graphs = ask_plan.load_graphs(tenant_id, every)
     p = ask_plan.plan(fits, conn_of, graphs)
     if p is None:
         return {"mode": "multi_table", "slots": slot_results, "plan": None}
+    back = ask_back(tenant_id, connection_id, slot_results, vectors, glossary_matches, p)
+    if back:
+        return back
     known = {t["table_id"] for s in slot_results for t in (s.get("tables") or [])}
     entries = _table_entries(tenant_id, [t for t in dict.fromkeys(p["tables"]) if t not in known])
     for s, f, tid in zip(slot_results, fits, p["tables"]):
@@ -1247,8 +1537,8 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
     # raw pass's scores are merged in (best of both), so expansion can only ADD a match, never lose one.
     glossary_terms = fetch_glossary_terms(tenant_id, connection_id)
     # for the checked answer; a broad word is shown as a POSSIBLE meaning only
-    vocabulary = vocabulary_for_question(question, glossary_terms,
-                                         broad=synonym_quality.broad_synonyms_for(tenant_id, glossary_terms))
+    broad_words = synonym_quality.broad_synonyms_for(tenant_id, glossary_terms)
+    vocabulary = vocabulary_for_question(question, glossary_terms, broad=broad_words)
     expansion_names: List[str] = []
     expansion_changed_route = False
     if route.action not in ("direct_metric", "direct_fact"):
@@ -1353,7 +1643,7 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
         slot_vector, slot_tokens = _embed(config, slot["text"], api_key, model, dimensions)
         embed_tokens += slot_tokens
         slot_vectors[slot["text"]] = slot_vector
-        glossary_matches = match_glossary_terms(slot["text"], glossary_terms)
+        glossary_matches = match_glossary_terms(slot["text"], glossary_terms, broad=broad_words)
         all_glossary_matches.extend(glossary_matches)
         tables = score_tables(tenant_id, connection_id, slot_vector, glossary_matches)
         top_table_ids = [t["table_id"] for t in tables[:3]]
@@ -1361,7 +1651,38 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
         slot_results.append({
             "slot_type": slot["slot_type"], "slot_text": slot["text"],
             "tables": tables, "columns": columns,
+            # the tables this part's signed-off words point to, for the whole-question plan
+            "term_tables": sorted({m["table_id"] for m in glossary_matches if m.get("table_id")}),
         })
+
+    # a table hidden in a value or a condition that no part leads with gets a part of its own (the
+    # split varies: x03 came as one part, then as two -- both on the encounters table)
+    tops = {s["tables"][0]["table_id"] for s in slot_results if s["tables"]}
+    if tops:
+        several = len(slot_results) > 1
+        try:
+            extra = hidden_parts(tenant_id, connection_id, question, tops,
+                                 [s["slot_text"] for s in slot_results] if several else None)
+        except Exception as exc:  # noqa: BLE001 -- the question is answered as before
+            logger.warning("layer3_retrieval: hidden parts not looked for: %s", exc)
+            extra = []
+        for h in extra:
+            vec, tok = _embed(config, h["text"], api_key, model, dimensions)
+            embed_tokens += tok
+            slot_vectors[h["text"]] = vec
+            gm = match_glossary_terms(h["text"], glossary_terms, broad=broad_words)
+            all_glossary_matches.extend(gm)
+            slot_results.append({
+                "slot_type": "filter", "slot_text": h["text"], "hidden_because": h["why"],
+                "tables": score_tables(tenant_id, connection_id, vec, gm),
+                "columns": score_columns(tenant_id, connection_id, vec, gm, table_ids=[h["table_id"]]),
+                "term_tables": [h["table_id"]],
+            })
+        if extra:
+            hid = {h["table_id"] for h in extra}
+            n = len(slot_results) - len(extra)
+            slot_results[:n] = [leave_to_hidden_parts(s, hid) for s in slot_results[:n]]
+            slots_result = {**slots_result, "is_multi_table": True}
 
     embed_cost = (embed_tokens / 1_000_000) * EMBED_PRICE_PER_1M.get(model, 0)  # recomputed: now includes every slot embed
     _ids = list({m["table_id"] for m in all_glossary_matches if m.get("table_id")})
@@ -1394,10 +1715,20 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
                 "best_candidate": top_table,  # surfaced for transparency/debugging, NOT presented as an answer
                 **base_result,
             }
+        columns = slot["columns"]
+        try:            # a chosen reading decides; two close readings ask back
+            r = single_reading(tenant_id, connection_id, slot, slot_vectors[slot["slot_text"]], all_glossary_matches)
+        except Exception as exc:  # noqa: BLE001 -- the question is answered as before
+            logger.warning("layer3_retrieval: the reading check failed, answering as before: %s", exc)
+            r = None
+        if r and r.get("mode") == "ask_back":
+            return {**r, **base_result}
+        if r:
+            top_table, columns = r["table"], r["columns"]
         return {
             "mode": "single_table",
             "table": top_table,
-            "columns": slot["columns"],
+            "columns": columns,
             **base_result,
         }
 
@@ -1422,6 +1753,8 @@ def _retrieve_inner(tenant_id: str, connection_id: Optional[str], question: str)
     if planned["mode"] == "single_table":
         return {"mode": "single_table", "table": planned["table"], "columns": planned["columns"],
                 "plan": planned["plan"], **base_result}
+    if planned["mode"] == "ask_back":
+        return {**planned, **base_result}
     slot_results = planned["slots"]
     base_result["plan"] = planned["plan"]
 

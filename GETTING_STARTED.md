@@ -11,7 +11,8 @@ application is available at `http://localhost:5001`.
 Before you begin, make sure you have:
 
 -   A computer running Windows, macOS, or Linux.
--   Docker installed and running. On Windows, use Docker Desktop.
+-   Docker installed and running. On Windows, use Docker Desktop: open it
+    and wait until it says "Engine running" before you start.
 -   Git, or the MagnifyData ZIP file from GitHub.
 -   Access credentials for the database or data source you want to
     explore.

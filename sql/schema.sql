@@ -1232,6 +1232,9 @@ ALTER TABLE business_glossary ADD COLUMN IF NOT EXISTS term_source TEXT NOT NULL
 ALTER TABLE business_glossary ADD COLUMN IF NOT EXISTS is_reviewed BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE business_glossary ADD COLUMN IF NOT EXISTS reviewed_by TEXT;
 ALTER TABLE business_glossary ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+-- words people taught Ask that an administrator has not confirmed yet
+-- ([{"word", "by", "at", "question"}]); a confirmed one moves to `synonyms`.
+ALTER TABLE business_glossary ADD COLUMN IF NOT EXISTS suggested_synonyms JSONB;
 
 DROP TRIGGER IF EXISTS trg_business_glossary_updated_at ON business_glossary;
 CREATE TRIGGER trg_business_glossary_updated_at
@@ -1603,10 +1606,9 @@ ALTER TABLE column_metadata ADD COLUMN IF NOT EXISTS land_excluded BOOLEAN NOT N
 ALTER TABLE column_metadata ADD COLUMN IF NOT EXISTS land_excluded_reason TEXT;
 
 -- (statement referencing an Enterprise table/column omitted)
--- (docs/PROPOSAL_LAYER_ROLES.md part 1): a layer's ROLES -- what it is for, read by the features
--- instead of its kind: lands, brings_sources_together, quarantines, keeps_history, answers (comma-separated; '' = none;
 -- (statement referencing an Enterprise table/column omitted)
 -- (data statement on an Enterprise table omitted)
+-- (statement referencing an Enterprise table/column omitted)
 -- (Enterprise table 'layer_query' omitted)
 -- (Enterprise table 'layer_query_version' omitted)
 -- (statement referencing an Enterprise table/column omitted)
@@ -1629,7 +1631,6 @@ ALTER TABLE tenant_metadata ADD COLUMN IF NOT EXISTS time_zone TEXT;
 -- (statement referencing an Enterprise table/column omitted)
 -- (Enterprise table 'erasure_request' omitted)
 -- (statement referencing an Enterprise table/column omitted)
--- (merge and entity matching, M1, item 2): an ENTITY and its key rules as signed-off versions;
 -- (Enterprise table 'merge_entity' omitted)
 -- (statement referencing an Enterprise table/column omitted)
 -- (Enterprise table 'merge_entity_version' omitted)
@@ -2105,14 +2106,6 @@ $$;
 -- (statement referencing an Enterprise table/column omitted)
 -- (Enterprise table 'reference_standardization_log' omitted)
 -- (statement referencing an Enterprise table/column omitted)
--- =============================================================================
--- / PACKS.md: concepts v2 (GLOSSARY_STANDARD.md section 2).
--- The v2 fields of a concept, named exactly as in the pack file, so a v2 file maps
--- one-to-one onto these columns whatever uploads it (uploading is the user's,
--- Filled for the EXISTING terms by standardize_reference_glossary.py.
---
--- v2 has its OWN status (concept_status) so the v1 gate stays exactly as it was:
--- the vocabulary keeps using every term whose standard_status = 'standardized';
 -- (statement referencing an Enterprise table/column omitted)
 -- (statement referencing an Enterprise table/column omitted)
 -- (statement referencing an Enterprise table/column omitted)
@@ -3035,7 +3028,6 @@ CREATE INDEX IF NOT EXISTS idx_local_model_measurement_tag ON local_model_measur
 -- (F2-F6): classified data in Ask. What the MODEL may see of classified columns, per
 -- workspace -- 'nothing' (default), 'names_and_types', 'names_and_types_no_restricted'.
 ALTER TABLE tenant_metadata ADD COLUMN IF NOT EXISTS classified_model_view TEXT NOT NULL DEFAULT 'nothing';
--- Users an administrator approved for classified data in a workspace (administrators need no approval);
 -- (Enterprise table 'classified_access_grant' omitted)
 -- (statement referencing an Enterprise table/column omitted)
 -- the Explorer workbench's QUERY HISTORY and SAVED QUERIES -- both PRIVATE to the person
@@ -3093,6 +3085,10 @@ ON CONFLICT (setting_id) DO NOTHING;
 -- (Enterprise table 'reporting_object' omitted)
 -- (statement referencing an Enterprise table/column omitted)
 -- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
 -- (Enterprise table 'reporting_refresh' omitted)
 -- (statement referencing an Enterprise table/column omitted)
 -- (Enterprise table 'reporting_contract' omitted)
@@ -3127,3 +3123,32 @@ CREATE TABLE IF NOT EXISTS rest_sync_log (
     run_by          TEXT,
     PRIMARY KEY (run_id, resource)
 );
+
+-- (Enterprise table 'migration_project' omitted)
+-- (Enterprise table 'migration_object' omitted)
+-- (Enterprise table 'migration_signoff' omitted)
+-- (Enterprise table 'migration_map_table' omitted)
+-- (Enterprise table 'migration_value_map' omitted)
+-- (Enterprise table 'migration_value_entry' omitted)
+-- (Enterprise table 'migration_map_column' omitted)
+-- (Enterprise table 'migration_run' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'migration_refused' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (Enterprise table 'migration_round' omitted)
+-- (statement referencing an Enterprise table/column omitted)
+-- (statement referencing an Enterprise table/column omitted)

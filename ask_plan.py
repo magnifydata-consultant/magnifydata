@@ -144,6 +144,7 @@ def plan(fits: List[Dict[str, float]], conn_of: Dict[str, str],
     options = [o[:per_part] for o in options]
 
     best, best_key, considered, cache = None, None, 0, {}
+    per_set: Dict[frozenset, Tuple[Any, Dict[str, Any]]] = {}   # the best plan per set of tables
     for combo in itertools.product(*options):
         considered += 1
         tables = [c[0] for c in combo]
@@ -160,12 +161,18 @@ def plan(fits: List[Dict[str, float]], conn_of: Dict[str, str],
         n_tables = len(distinct) + len(bridges)
         score = sum(c[1] for c in combo) - TABLE_COST * (n_tables - 1) - SUGGESTED_COST * suggested
         rank = (-round(score, 9), n_tables, sum(c[2] for c in combo))
+        cand = {"tables": tables, "bridges": {k: set(v) for k, v in bridges.items()}, "score": round(score, 4),
+                "single": distinct[0] if len(distinct) == 1 else None}
+        s = frozenset(distinct)
+        if s not in per_set or rank < per_set[s][0]:
+            per_set[s] = (rank, cand)
         if best_key is None or rank < best_key:
-            best_key = rank
-            best = {"tables": tables, "bridges": {k: set(v) for k, v in bridges.items()}, "score": round(score, 4),
-                    "single": distinct[0] if len(distinct) == 1 else None}
+            best_key, best = rank, cand
     if best is not None:
         best["options"] = considered
+        # the best plan reading a DIFFERENT set of tables -- when it is nearly as good, the question reads two ways
+        others = sorted((v for k, v in per_set.items() if k != frozenset(best["tables"])), key=lambda x: x[0])
+        best["runner_up"] = {"tables": others[0][1]["tables"], "score": others[0][1]["score"]} if others else None
     return best
 
 

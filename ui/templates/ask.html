@@ -362,25 +362,81 @@ var AskAnswer = (function(){
     return { html: esc(JSON.stringify(result)), cls: 'failure' };
   }
 
+  //Ask asks back when two readings are close -- each choice, in business words, asks again with it
+  const askBacks = {};
+  let askBackSeq = 0;
+  function renderAskBack(result, question) {
+    const id = 'b' + (++askBackSeq);
+    askBacks[id] = { question: question, choices: result.choices || [] };
+    let html = esc(result.reason || 'I can read this question two ways. Which do you mean?');
+    html += '<div class="chat-choices">' + (result.choices || []).map(function(c, i){
+      return '<button type="button" class="pill-btn" data-ask-back="' + id + '" data-ask-choice="' + i + '">' + esc(c.words) + '</button>';
+    }).join(' ') + '</div>';
+    return { html: html, cls: '' };
+  }
+
   form.addEventListener('submit', function(e){
     e.preventDefault();
     const question = input.value.trim();
     if (!question) return;
-    addBubble('user', esc(question));
     input.value = '';
     input.style.height = 'auto';
+    sendQuestion(question, null, esc(question));
+  });
+
+  log.addEventListener('click', function(e){
+    const b = e.target.closest('[data-ask-back]');
+    if (!b || input.disabled) return;
+    const a = askBacks[b.getAttribute('data-ask-back')];
+    const c = a && a.choices[Number(b.getAttribute('data-ask-choice'))];
+    if (!c) return;
+    b.parentNode.querySelectorAll('button').forEach(function(x){ x.disabled = true; });
+    sendQuestion(a.question, c.reading, esc(c.words), c.teach ? { teach: c.teach, words: c.words, question: a.question } : null);
+  });
+
+  //after a chosen reading was answered, the person may teach Ask that their words mean it
+  const teaches = {};
+  let teachSeq = 0;
+  function renderTeach(t) {
+    const id = 't' + (++teachSeq);
+    teaches[id] = t;
+    return '<form class="chat-teach" data-ask-teach="' + id + '"><label class="chat-caption" for="teach-' + id + '">Remember that these words mean ' + esc(t.words) + '?</label> '
+      + '<input id="teach-' + id + '" value="' + esc(t.teach.phrase || '') + '" maxlength="80" style="width:16em;"> '
+      + '<button type="submit" class="pill-btn">Remember</button></form>';
+  }
+  log.addEventListener('submit', function(e){
+    const f = e.target.closest('[data-ask-teach]');
+    if (!f) return;
+    e.preventDefault();
+    const t = teaches[f.getAttribute('data-ask-teach')];
+    const phrase = f.querySelector('input').value.trim();
+    if (!t || !phrase) return;
+    f.querySelector('button').disabled = true;
+    fetch('/ask/teach', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phrase: phrase, table_id: t.teach.table_id, column_name: t.teach.column_name, question: t.question }) })
+    .then(function(r){ return r.json(); })
+    .then(function(d){ f.innerHTML = '<span class="chat-caption">' + esc(d.message || d.error || 'Not kept.') + '</span>'; })
+    .catch(function(){ f.innerHTML = '<span class="chat-caption">Not kept: the network failed.</span>'; });
+  });
+
+  function sendQuestion(question, reading, shown, teach) {
+    addBubble('user', shown);
     input.disabled = true;
     sendBtn.disabled = true;
     const pending = addBubble('assistant', 'Thinking&hellip;', 'pending');
+    const body = { question: question };
+    if (reading) body.reading = reading;
 
     fetch('/ask/api', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: question })
+      body: JSON.stringify(body)
     })
     .then(function(r){ return r.json().then(function(data){ return { ok: r.ok, data: data }; }); })
     .then(function(res){
-      const rendered = renderResult(res.data);
+      const rendered = res.data && res.data.status === 'ask_back'
+        ? renderAskBack(res.data, res.data.understood_as || question) : renderResult(res.data);
+      if (teach && res.data && res.data.status === 'success') rendered.html += renderTeach(teach);
       pending.className = 'chat-bubble assistant' + (rendered.cls ? ' ' + rendered.cls : '');
       pending.innerHTML = rendered.html;
       scrollToBottom();
@@ -394,7 +450,7 @@ var AskAnswer = (function(){
       sendBtn.disabled = false;
       input.focus();
     });
-  });
+  }
 
   //sort by a column (numbers as numbers), show more rows -- re-rendered from the stored model
   log.addEventListener('click', function(e){
